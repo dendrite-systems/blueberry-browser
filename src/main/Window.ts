@@ -108,13 +108,8 @@ export class Window {
     // Store the tab
     this.tabsMap.set(tabId, tab);
 
-    // If this is the first tab, make it active
-    if (this.tabsMap.size === 1) {
-      this.switchActiveTab(tabId);
-    } else {
-      // Hide the tab initially if it's not the first one
-      tab.hide();
-    }
+    // make the new tab active - which is the default behaviour on any browser
+    this.switchActiveTab(tabId);
 
     return tab;
   }
