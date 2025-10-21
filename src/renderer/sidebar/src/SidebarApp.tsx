@@ -16,7 +16,7 @@ const SidebarContent: React.FC = () => {
     }, [isDarkMode])
 
     return (
-        <div className="h-screen flex flex-col bg-background border-l border-border">
+        <div className="h-full flex flex-col justify-end p-16 pr-5">
             <Chat />
         </div>
     )
