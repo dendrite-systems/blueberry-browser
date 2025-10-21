@@ -34,6 +34,11 @@ export class Window {
     // Create the first tab
     this.createTab();
 
+    // Ensure sidebar is on top of tabs by re-adding it to the view hierarchy
+    this._baseWindow.contentView.removeChildView(this._sideBar.view);
+    this._baseWindow.contentView.addChildView(this._sideBar.view);
+    this._sideBar.updateBounds();
+
     // Set up window resize handler
     this._baseWindow.on("resize", () => {
       this.updateTabBounds();
@@ -96,14 +101,19 @@ export class Window {
     // Add the tab's WebContentsView to the window
     this._baseWindow.contentView.addChildView(tab.view);
 
-    // Set the bounds to fill the window below the topbar and to the left of sidebar
+    // Set the bounds to fill the window below the topbar (full width)
     const bounds = this._baseWindow.getBounds();
     tab.view.setBounds({
       x: 0,
       y: 88, // Start below the topbar
-      width: bounds.width - 400, // Subtract sidebar width
+      width: bounds.width, // Full width - sidebar will overlay on top
       height: bounds.height - 88, // Subtract topbar height
     });
+
+    // Ensure sidebar stays on top of all tabs
+    this._baseWindow.contentView.removeChildView(this._sideBar.view);
+    this._baseWindow.contentView.addChildView(this._sideBar.view);
+    this._sideBar.updateBounds();
 
     // Store the tab
     this.tabsMap.set(tabId, tab);
@@ -227,14 +237,12 @@ export class Window {
   // Handle window resize to update tab bounds
   private updateTabBounds(): void {
     const bounds = this._baseWindow.getBounds();
-    // Only subtract sidebar width if it's visible
-    const sidebarWidth = this._sideBar.getIsVisible() ? 400 : 0;
 
     this.tabsMap.forEach((tab) => {
       tab.view.setBounds({
         x: 0,
         y: 88, // Start below the topbar
-        width: bounds.width - sidebarWidth,
+        width: bounds.width, // Full width - sidebar overlays on top
         height: bounds.height - 88, // Subtract topbar height
       });
     });
