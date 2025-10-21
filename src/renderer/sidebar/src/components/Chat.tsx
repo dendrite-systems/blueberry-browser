@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
-import { ArrowUp, Square, Sparkles, Plus } from 'lucide-react'
+import { ArrowUp, Plus } from 'lucide-react'
 import { useChat } from '../contexts/ChatContext'
 import { cn } from '@common/lib/utils'
 import { Button } from '@common/components/Button'
@@ -265,6 +265,22 @@ const ConversationTurnComponent: React.FC<{
 export const Chat: React.FC = () => {
     const { messages, isLoading, sendMessage, clearChat } = useChat()
     const scrollRef = useAutoScroll(messages)
+    const [isExpanded, setIsExpanded] = useState(false)
+    const hasMessages = messages.length > 0
+
+    // Expand when first message is sent
+    useEffect(() => {
+        if (hasMessages && !isExpanded) {
+            setIsExpanded(true)
+        }
+    }, [hasMessages, isExpanded])
+
+    // Collapse when chat is cleared
+    useEffect(() => {
+        if (!hasMessages && isExpanded) {
+            setIsExpanded(false)
+        }
+    }, [hasMessages, isExpanded])
 
     // Group messages into conversation turns
     const conversationTurns: ConversationTurn[] = []
@@ -288,25 +304,34 @@ export const Chat: React.FC = () => {
         messages[messages.length - 1]?.role === 'user'
 
     return (
-        <div className="flex flex-col h-full bg-background rounded-[32px] overflow-hidden" style={{
-            boxShadow: `
-                0 0 0 1px rgba(255, 255, 255, 0.05),
-                0 1px 3px 0 rgba(0, 0, 0, 0.1),
-                0 4px 12px 0 rgba(0, 0, 0, 0.15),
-                0 8px 24px 0 rgba(0, 0, 0, 0.2),
-                0 16px 48px 0 rgba(0, 0, 0, 0.25),
-                inset 0 1px 0 rgba(255, 255, 255, 0.1)
-            `
-        }}>
+        <div
+            className="relative bg-background rounded-[32px] overflow-hidden transition-all duration-500 ease-in-out"
+            style={{
+                height: isExpanded ? '100%' : '155px',
+                boxShadow: `
+                    0 0 0 1px rgba(255, 255, 255, 0.05),
+                    0 1px 3px 0 rgba(0, 0, 0, 0.1),
+                    0 4px 12px 0 rgba(0, 0, 0, 0.15),
+                    0 8px 24px 0 rgba(0, 0, 0, 0.2),
+                    0 16px 48px 0 rgba(0, 0, 0, 0.25),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.1)
+                `
+            }}
+        >
             {/* Messages Area */}
-            <div className="flex-1 overflow-y-auto">
-                <div className="h-8 max-w-3xl mx-auto px-4">
+            <div
+                className={cn(
+                    "overflow-y-auto transition-all duration-500 pt-4 ease-in-out relative",
+                    isExpanded ? "h-full pb-[140px] opacity-100" : "h-0 opacity-0"
+                )}
+            >
+                <div className="h-8 mx-auto w-full px-4 z-10 fixed top-20 left-16 right-0">
                     {/* New Chat Button - Floating */}
                     {messages.length > 0 && (
                         <Button
                             onClick={clearChat}
                             title="Start new chat"
-                            variant="ghost"
+                            className="w-[80%] mx-auto bg-background border border-border text-primary hover:border-primary/25 hover:bg-muted transition-all duration-200"
                         >
                             <Plus className="size-4" />
                             New Chat
@@ -348,8 +373,8 @@ export const Chat: React.FC = () => {
                 </div>
             </div>
 
-            {/* Input Area */}
-            <div className="p-4">
+            {/* Input Area - Fixed at bottom */}
+            <div className="absolute bottom-0 left-0 right-0 p-4">
                 <ChatInput onSend={sendMessage} disabled={isLoading} />
             </div>
         </div>

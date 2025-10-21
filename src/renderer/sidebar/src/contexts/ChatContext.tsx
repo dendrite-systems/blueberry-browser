@@ -46,8 +46,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     const convertedMessages = storedMessages.map((msg: any, index: number) => ({
                         id: `msg-${index}`,
                         role: msg.role,
-                        content: typeof msg.content === 'string' 
-                            ? msg.content 
+                        content: typeof msg.content === 'string'
+                            ? msg.content
                             : msg.content.find((p: any) => p.type === 'text')?.text || '',
                         timestamp: Date.now(),
                         isStreaming: false
@@ -132,8 +132,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const convertedMessages = updatedMessages.map((msg: any, index: number) => ({
                 id: `msg-${index}`,
                 role: msg.role,
-                content: typeof msg.content === 'string' 
-                    ? msg.content 
+                content: typeof msg.content === 'string'
+                    ? msg.content
                     : msg.content.find((p: any) => p.type === 'text')?.text || '',
                 timestamp: Date.now(),
                 isStreaming: false
