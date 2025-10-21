@@ -8,6 +8,11 @@ export class SideBar {
   private baseWindow: BaseWindow;
   private llmClient: LLMClient;
   private isVisible: boolean = true;
+  private isAnimating: boolean = false;
+  private animationTimer: NodeJS.Timeout | null = null;
+  private readonly SIDEBAR_WIDTH = 450;
+  private readonly ANIMATION_DURATION = 200; // milliseconds
+  private readonly ANIMATION_FPS = 60;
 
   constructor(baseWindow: BaseWindow) {
     this.baseWindow = baseWindow;
@@ -28,6 +33,9 @@ export class SideBar {
         sandbox: false, // Need to disable sandbox for preload to work
       },
     });
+
+    // Set transparent background
+    webContentsView.setBackgroundColor('#00000000');
 
     // Load the Sidebar React app
     if (is.dev && process.env["ELECTRON_RENDERER_URL"]) {
@@ -50,24 +58,80 @@ export class SideBar {
     if (!this.isVisible) return;
 
     const bounds = this.baseWindow.getBounds();
+    const topPadding = 104;
+    const bottomPadding = 16;
     this.webContentsView.setBounds({
-      x: bounds.width - 400, // 400px width sidebar on the right
-      y: 88, // Start below the topbar
-      width: 400,
-      height: bounds.height - 88, // Subtract topbar height
+      x: bounds.width - this.SIDEBAR_WIDTH,
+      y: topPadding,
+      width: this.SIDEBAR_WIDTH,
+      height: bounds.height - topPadding - bottomPadding,
     });
   }
 
+  private easeOutCubic(t: number): number {
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  private animate(targetX: number, callback?: () => void): void {
+    // clear any existing animation
+    if (this.animationTimer) {
+      clearInterval(this.animationTimer);
+    }
+
+    this.isAnimating = true;
+    const startTime = Date.now();
+    const bounds = this.baseWindow.getBounds();
+    const currentBounds = this.webContentsView.getBounds();
+    const startX = currentBounds.x;
+    const deltaX = targetX - startX;
+
+    const topPadding = 104; // 88 (topbar) + 16 (margin)
+    const bottomPadding = 16;
+
+    const frameInterval = 1000 / this.ANIMATION_FPS;
+
+    this.animationTimer = setInterval(() => {
+      const elapsed = Date.now() - startTime;
+      const progress = Math.min(elapsed / this.ANIMATION_DURATION, 1);
+      const easedProgress = this.easeOutCubic(progress);
+
+      const currentX = startX + deltaX * easedProgress;
+
+      this.webContentsView.setBounds({
+        x: Math.round(currentX),
+        y: topPadding,
+        width: this.SIDEBAR_WIDTH,
+        height: bounds.height - topPadding - bottomPadding,
+      });
+
+      if (progress >= 1) {
+        if (this.animationTimer) {
+          clearInterval(this.animationTimer);
+          this.animationTimer = null;
+        }
+        this.isAnimating = false;
+        if (callback) callback();
+      }
+    }, frameInterval);
+  }
+
   updateBounds(): void {
+    // don't update bounds during animation
+    if (this.isAnimating) return;
+
+    const topPadding = 104;
+    const bottomPadding = 16;
+
     if (this.isVisible) {
       this.setupBounds();
     } else {
-      // Hide the sidebar
+      // position off-screen to the right
+      const bounds = this.baseWindow.getBounds();
       this.webContentsView.setBounds({
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
+        x: bounds.width,
+        y: topPadding,
+        width: this.SIDEBAR_WIDTH,
+        height: bounds.height - topPadding - bottomPadding,
       });
     }
   }
@@ -81,17 +145,33 @@ export class SideBar {
   }
 
   show(): void {
+    if (this.isVisible || this.isAnimating) return;
+
     this.isVisible = true;
-    this.setupBounds();
+    const bounds = this.baseWindow.getBounds();
+    const topPadding = 104;
+    const bottomPadding = 16;
+
+    // start from off-screen (right side)
+    this.webContentsView.setBounds({
+      x: bounds.width,
+      y: topPadding,
+      width: this.SIDEBAR_WIDTH,
+      height: bounds.height - topPadding - bottomPadding,
+    });
+
+    const targetX = bounds.width - this.SIDEBAR_WIDTH;
+    this.animate(targetX);
   }
 
   hide(): void {
-    this.isVisible = false;
-    this.webContentsView.setBounds({
-      x: 0,
-      y: 0,
-      width: 0,
-      height: 0,
+    if (!this.isVisible || this.isAnimating) return;
+
+    const bounds = this.baseWindow.getBounds();
+    const targetX = bounds.width;
+
+    this.animate(targetX, () => {
+      this.isVisible = false;
     });
   }
 

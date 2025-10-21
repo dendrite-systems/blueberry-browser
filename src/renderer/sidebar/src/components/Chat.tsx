@@ -288,7 +288,16 @@ export const Chat: React.FC = () => {
         messages[messages.length - 1]?.role === 'user'
 
     return (
-        <div className="flex flex-col h-full bg-background">
+        <div className="flex flex-col h-full bg-background rounded-[32px] overflow-hidden" style={{
+            boxShadow: `
+                0 0 0 1px rgba(255, 255, 255, 0.05),
+                0 1px 3px 0 rgba(0, 0, 0, 0.1),
+                0 4px 12px 0 rgba(0, 0, 0, 0.15),
+                0 8px 24px 0 rgba(0, 0, 0, 0.2),
+                0 16px 48px 0 rgba(0, 0, 0, 0.25),
+                inset 0 1px 0 rgba(255, 255, 255, 0.1)
+            `
+        }}>
             {/* Messages Area */}
             <div className="flex-1 overflow-y-auto">
                 <div className="h-8 max-w-3xl mx-auto px-4">

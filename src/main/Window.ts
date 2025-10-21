@@ -19,6 +19,7 @@ export class Window {
       show: true,
       autoHideMenuBar: false,
       titleBarStyle: "hidden",
+      transparent: true,
       ...(process.platform !== "darwin" ? { titleBarOverlay: true } : {}),
       trafficLightPosition: { x: 15, y: 13 },
     });
