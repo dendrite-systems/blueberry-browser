@@ -7,7 +7,7 @@ export class SideBar {
   private webContentsView: WebContentsView;
   private baseWindow: BaseWindow;
   private llmClient: LLMClient;
-  private isVisible: boolean = true;
+  private isVisible: boolean = false;
   private isAnimating: boolean = false;
   private animationTimer: NodeJS.Timeout | null = null;
   private readonly SIDEBAR_WIDTH = 450;
