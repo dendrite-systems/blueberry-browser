@@ -3,6 +3,12 @@ node_modules
 .pnp
 .pnp.js
 
+# Python virtual environment
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
 # Environment variables
 .env
 .env.local

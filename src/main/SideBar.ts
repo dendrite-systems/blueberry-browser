@@ -80,6 +80,10 @@ export class SideBar {
     return this.llmClient;
   }
 
+  get webContents() {
+    return this.webContentsView.webContents;
+  }
+
   show(): void {
     this.isVisible = true;
     this.setupBounds();

@@ -6,6 +6,18 @@ import { ArrowUp, Square, Sparkles, Plus } from 'lucide-react'
 import { useChat } from '../contexts/ChatContext'
 import { cn } from '@common/lib/utils'
 import { Button } from '@common/components/Button'
+import { SynthesisCard } from './SynthesisCard'
+
+interface SynthesisData {
+    type: 'synthesis'
+    title: string
+    content: string
+    sources: Array<{
+        id: string
+        title: string
+        url: string
+    }>
+}
 
 interface Message {
     id: string
@@ -13,6 +25,7 @@ interface Message {
     content: string
     timestamp: number
     isStreaming?: boolean
+    synthesisData?: SynthesisData
 }
 
 // Auto-scroll hook
@@ -117,20 +130,43 @@ const Markdown: React.FC<{ content: string }> = ({ content }) => (
 )
 
 // Assistant Message Component - appears on the left
-const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = ({
+const AssistantMessage: React.FC<{ 
+    content: string
+    isStreaming?: boolean
+    synthesisData?: SynthesisData
+}> = ({
     content,
-    isStreaming
-}) => (
-    <div className="relative w-full animate-fade-in">
-        <div className="py-1">
-            {isStreaming ? (
-                <StreamingText content={content} />
-            ) : (
-                <Markdown content={content} />
-            )}
+    isStreaming,
+    synthesisData
+}) => {
+    if (synthesisData && !isStreaming) {
+        return (
+            <div className="relative w-full animate-fade-in">
+                <SynthesisCard
+                    title={synthesisData.title}
+                    content={synthesisData.content}
+                    sourceTabs={synthesisData.sources}
+                    onTabClick={async (tabId) => {
+                        // Switch to the tab
+                        await window.electron.ipcRenderer.invoke('switch-tab', tabId)
+                    }}
+                />
+            </div>
+        )
+    }
+
+    return (
+        <div className="relative w-full animate-fade-in">
+            <div className="py-1">
+                {isStreaming ? (
+                    <StreamingText content={content} />
+                ) : (
+                    <Markdown content={content} />
+                )}
+            </div>
         </div>
-    </div>
-)
+    )
+}
 
 // Loading Indicator with spinning star
 const LoadingIndicator: React.FC = () => {
@@ -251,6 +287,7 @@ const ConversationTurnComponent: React.FC<{
             <AssistantMessage
                 content={turn.assistant.content}
                 isStreaming={turn.assistant.isStreaming}
+                synthesisData={turn.assistant.synthesisData}
             />
         )}
         {isLoading && (
