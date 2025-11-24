@@ -3,10 +3,35 @@ import type { Window } from "./Window";
 
 export class EventManager {
   private mainWindow: Window;
+  private readonly handlers = [
+    'create-tab', 'close-tab', 'switch-tab', 'get-tabs',
+    'toggle-sidebar', 'sidebar-ready', 'send-chat-message',
+    'get-page-text', 'get-selection',
+    'dark-mode-changed',
+    'track-query', 'end-session', 'get-current-session', 
+    'get-recommendations', 'get-insights', 'export-markdown',
+    'restore-context', 'load-contexts',
+    'create-tab-group', 'update-tab-group', 'delete-tab-group',
+    'get-tab-groups', 'add-tabs-to-group', 'remove-tabs-from-group',
+  ];
 
   constructor(mainWindow: Window) {
     this.mainWindow = mainWindow;
+    this.removeOldHandlers();
     this.setupEventHandlers();
+  }
+
+  /**
+   * Remove existing IPC handlers before re-registration
+   */
+  private removeOldHandlers(): void {
+    this.handlers.forEach(handler => {
+      try {
+        ipcMain.removeHandler(handler);
+      } catch (e) {
+        // Handler doesn't exist, that's fine
+      }
+    });
   }
 
   private setupEventHandlers(): void {
@@ -24,6 +49,12 @@ export class EventManager {
 
     // Debug events
     this.handleDebugEvents();
+
+    // Context memory events
+    this.handleContextMemoryEvents();
+
+    // Tab group events
+    this.handleTabGroupEvents();
   }
 
   private handleTabEvents(): void {
@@ -51,6 +82,7 @@ export class EventManager {
         title: tab.title,
         url: tab.url,
         isActive: activeTabId === tab.id,
+        groupId: tab.groupId,
       }));
     });
 
@@ -221,6 +253,106 @@ export class EventManager {
   private handleDebugEvents(): void {
     // Ping test
     ipcMain.on("ping", () => console.log("pong"));
+  }
+
+  private handleContextMemoryEvents(): void {
+    // Track chat query in session
+    ipcMain.on("track-query", (_, query: string) => {
+      this.mainWindow.sessionTracker.trackQuery(query);
+    });
+
+    // End current session
+    ipcMain.handle("end-session", async () => {
+      await this.mainWindow.sessionTracker.endSession();
+      return true;
+    });
+
+    // Get current session info
+    ipcMain.handle("get-current-session", () => {
+      return this.mainWindow.sessionTracker.getCurrentSession();
+    });
+
+    // Get recommendations for current workspace
+    ipcMain.handle("get-recommendations", async () => {
+      const recommendations = await this.mainWindow.sidebar.client.getRecommendations();
+      console.log('[get-recommendations] Returning:', recommendations.length, 'recommendations');
+      return recommendations;
+    });
+
+    // Get insights about browsing patterns
+    ipcMain.handle("get-insights", async (_, forceRefresh: boolean = false) => {
+      const insights = await this.mainWindow.sidebar.client.getInsights(forceRefresh);
+      console.log('[get-insights] Returning:', insights.length, 'insights');
+      return insights;
+    });
+
+    // Export markdown
+    ipcMain.handle("export-markdown", async (_, data: any, saveToFile: boolean) => {
+      return this.mainWindow.sidebar.client.exportMarkdown(data, saveToFile);
+    });
+
+    // Restore context by ID
+    ipcMain.handle("restore-context", async (_, contextId: string) => {
+      return this.mainWindow.sidebar.client.restoreContext(contextId);
+    });
+
+    // Load contexts for UI
+    ipcMain.handle("load-contexts", async (_, limit?: number) => {
+      const contexts = await this.mainWindow.sidebar.client.listRecentContexts(limit || 20);
+      console.log('[load-contexts] Returning:', contexts.length, 'contexts');
+      return contexts;
+    });
+  }
+
+  private handleTabGroupEvents(): void {
+    // Create tab group
+    ipcMain.handle("create-tab-group", (_, name: string, tabIds: string[], color?: string) => {
+      const group = this.mainWindow.createTabGroup(name, tabIds, color);
+      return {
+        id: group.id,
+        name: group.name,
+        color: group.color,
+        collapsed: group.collapsed,
+        tabIds: group.tabIds,
+      };
+    });
+
+    // Update tab group
+    ipcMain.handle("update-tab-group", (_, groupId: string, updates: any) => {
+      const success = this.mainWindow.updateTabGroup(groupId, updates);
+      if (!success) {
+        return { error: 'Group not found' };
+      }
+      const group = this.mainWindow.getTabGroup(groupId);
+      return group;
+    });
+
+    // Delete tab group
+    ipcMain.handle("delete-tab-group", (_, groupId: string) => {
+      const success = this.mainWindow.deleteTabGroup(groupId);
+      return { success };
+    });
+
+    // Get all tab groups
+    ipcMain.handle("get-tab-groups", () => {
+      return this.mainWindow.getAllTabGroups();
+    });
+
+    // Add tabs to group
+    ipcMain.handle("add-tabs-to-group", (_, groupId: string, tabIds: string[]) => {
+      const success = this.mainWindow.addTabsToGroup(groupId, tabIds);
+      if (!success) {
+        return { error: 'Group not found' };
+      }
+      const group = this.mainWindow.getTabGroup(groupId);
+      return group;
+    });
+
+    // Remove tabs from group
+    ipcMain.handle("remove-tabs-from-group", (_, groupId: string, tabIds: string[]) => {
+      const success = this.mainWindow.removeTabsFromGroup(groupId, tabIds);
+      return { success };
+    });
   }
 
   private broadcastDarkMode(sender: WebContents, isDarkMode: boolean): void {

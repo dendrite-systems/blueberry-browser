@@ -2,14 +2,27 @@ import { BaseWindow, shell } from "electron";
 import { Tab } from "./Tab";
 import { TopBar } from "./TopBar";
 import { SideBar } from "./SideBar";
+import { SessionTracker } from "./SessionTracker";
+import { DataManager } from "./DataManager";
+
+export interface TabGroup {
+  id: string;
+  name: string;
+  color?: string;
+  collapsed?: boolean;
+  tabIds: string[];
+}
 
 export class Window {
   private _baseWindow: BaseWindow;
   private tabsMap: Map<string, Tab> = new Map();
+  private tabGroups: Map<string, TabGroup> = new Map();
   private activeTabId: string | null = null;
   private tabCounter: number = 0;
+  private groupCounter: number = 0;
   private _topBar: TopBar;
   private _sideBar: SideBar;
+  private _sessionTracker: SessionTracker;
 
   constructor() {
     // Create the browser window.
@@ -28,11 +41,15 @@ export class Window {
     this._topBar = new TopBar(this._baseWindow);
     this._sideBar = new SideBar(this._baseWindow);
 
+    // Initialize session tracker
+    const dataManager = new DataManager();
+    this._sessionTracker = new SessionTracker(dataManager);
+    
+    // Give session tracker access to tabs for content extraction
+    this._sessionTracker.setTabRetriever((id: string) => this.getTab(id) || undefined);
+
     // Set the window reference on the LLM client to avoid circular dependency
     this._sideBar.client.setWindow(this);
-
-    // Create the first tab
-    this.createTab();
 
     // Set up window resize handler
     this._baseWindow.on("resize", () => {
@@ -93,6 +110,13 @@ export class Window {
     const tabId = `tab-${++this.tabCounter}`;
     const tab = new Tab(tabId, url);
 
+    // Set up navigation callback to track URL changes
+    tab.setNavigationCallback((navigatedTab) => {
+      this._sessionTracker.trackTabAdded(navigatedTab);
+      // Notify UI when tab navigates
+      this.notifyTabsChanged();
+    });
+
     // Add the tab's WebContentsView to the window
     this._baseWindow.contentView.addChildView(tab.view);
 
@@ -108,21 +132,47 @@ export class Window {
     // Store the tab
     this.tabsMap.set(tabId, tab);
 
+    // Track in session
+    this._sessionTracker.trackTabAdded(tab);
+
     // If this is the first tab, make it active
     if (this.tabsMap.size === 1) {
       this.switchActiveTab(tabId);
     } else {
       // Hide the tab initially if it's not the first one
       tab.hide();
+      
+      // Notify TopBar that tabs have changed (only for non-first tabs)
+      // First tab notification will be sent by switchActiveTab
+      this.notifyTabsChanged();
     }
 
     return tab;
+  }
+
+  private notifyTabsChanged(): void {
+    // Send update to TopBar renderer (only if webContents is ready)
+    if (this._topBar?.webContents) {
+      this._topBar.webContents.send('tabs-updated');
+    }
+  }
+
+  private notifyGroupsChanged(): void {
+    // Send update to TopBar renderer about groups
+    if (this._topBar?.webContents) {
+      this._topBar.webContents.send('groups-updated');
+    }
   }
 
   closeTab(tabId: string): boolean {
     const tab = this.tabsMap.get(tabId);
     if (!tab) {
       return false;
+    }
+
+    // Remove from group if in one
+    if (tab.groupId) {
+      this.removeTabsFromGroup(tab.groupId, [tabId]);
     }
 
     // Remove the WebContentsView from the window
@@ -134,6 +184,9 @@ export class Window {
     // Remove from our tabs map
     this.tabsMap.delete(tabId);
 
+    // Track removal in session
+    this._sessionTracker.trackTabRemoved(tabId);
+
     // If this was the active tab, switch to another tab
     if (this.activeTabId === tabId) {
       this.activeTabId = null;
@@ -142,6 +195,9 @@ export class Window {
         this.switchActiveTab(remainingTabs[0]);
       }
     }
+
+    // Notify TopBar that tabs have changed
+    this.notifyTabsChanged();
 
     // If no tabs left, close the window
     if (this.tabsMap.size === 0) {
@@ -171,6 +227,9 @@ export class Window {
 
     // Update the window title to match the tab title
     this._baseWindow.setTitle(tab.title || "Blueberry Browser");
+
+    // Notify TopBar that active tab changed
+    this.notifyTabsChanged();
 
     return true;
   }
@@ -269,5 +328,223 @@ export class Window {
   // Getter for baseWindow to access from Menu
   get baseWindow(): BaseWindow {
     return this._baseWindow;
+  }
+
+  // Getter for session tracker
+  get sessionTracker(): SessionTracker {
+    return this._sessionTracker;
+  }
+
+  // Tab Group Management
+  
+  /**
+   * Create a new tab group
+   */
+  createTabGroup(name: string, tabIds: string[], color?: string): TabGroup {
+    const groupId = `group-${++this.groupCounter}`;
+    
+    // Validate tab IDs
+    const validTabIds = tabIds.filter(id => this.tabsMap.has(id));
+    
+    const group: TabGroup = {
+      id: groupId,
+      name,
+      color: color || this.getNextGroupColor(),
+      collapsed: false,
+      tabIds: validTabIds,
+    };
+    
+    this.tabGroups.set(groupId, group);
+    
+    // Update tabs with group reference
+    validTabIds.forEach(tabId => {
+      const tab = this.tabsMap.get(tabId);
+      if (tab) {
+        tab.setGroup(groupId);
+      }
+    });
+
+    // Track in session
+    this._sessionTracker.trackTabGroup(groupId, name, validTabIds, group.color, group.collapsed);
+    
+    // Notify UI of changes
+    this.notifyGroupsChanged();
+    this.notifyTabsChanged(); // Also notify tabs since they now have groupId
+    
+    return group;
+  }
+
+  /**
+   * Get a tab group by ID
+   */
+  getTabGroup(groupId: string): TabGroup | null {
+    return this.tabGroups.get(groupId) || null;
+  }
+
+  /**
+   * Get all tab groups
+   */
+  getAllTabGroups(): TabGroup[] {
+    return Array.from(this.tabGroups.values());
+  }
+
+  /**
+   * Update a tab group
+   */
+  updateTabGroup(groupId: string, updates: Partial<Omit<TabGroup, 'id'>>): boolean {
+    const group = this.tabGroups.get(groupId);
+    if (!group) return false;
+    
+    // Update group properties
+    if (updates.name !== undefined) group.name = updates.name;
+    if (updates.color !== undefined) group.color = updates.color;
+    if (updates.collapsed !== undefined) group.collapsed = updates.collapsed;
+    
+    // Update tab IDs if provided
+    if (updates.tabIds !== undefined) {
+      // Remove old tabs from group
+      group.tabIds.forEach(tabId => {
+        const tab = this.tabsMap.get(tabId);
+        if (tab && !updates.tabIds!.includes(tabId)) {
+          tab.setGroup(null);
+        }
+      });
+      
+      // Add new tabs to group
+      const validTabIds = updates.tabIds.filter(id => this.tabsMap.has(id));
+      validTabIds.forEach(tabId => {
+        const tab = this.tabsMap.get(tabId);
+        if (tab) {
+          tab.setGroup(groupId);
+        }
+      });
+      
+      group.tabIds = validTabIds;
+    }
+
+    // Track in session
+    this._sessionTracker.trackTabGroup(groupId, group.name, group.tabIds, group.color, group.collapsed);
+    
+    // Notify UI of changes
+    this.notifyGroupsChanged();
+    this.notifyTabsChanged();
+    
+    return true;
+  }
+
+  /**
+   * Delete a tab group (tabs remain, just ungrouped)
+   */
+  deleteTabGroup(groupId: string): boolean {
+    const group = this.tabGroups.get(groupId);
+    if (!group) return false;
+    
+    // Remove group reference from all tabs
+    group.tabIds.forEach(tabId => {
+      const tab = this.tabsMap.get(tabId);
+      if (tab) {
+        tab.setGroup(null);
+      }
+    });
+    
+    this.tabGroups.delete(groupId);
+
+    // Track deletion in session
+    this._sessionTracker.trackTabGroupDeleted(groupId);
+    
+    // Notify UI of changes
+    this.notifyGroupsChanged();
+    this.notifyTabsChanged();
+    
+    return true;
+  }
+
+  /**
+   * Add tabs to an existing group
+   */
+  addTabsToGroup(groupId: string, tabIds: string[]): boolean {
+    const group = this.tabGroups.get(groupId);
+    if (!group) return false;
+    
+    const validTabIds = tabIds.filter(id => this.tabsMap.has(id) && !group.tabIds.includes(id));
+    
+    validTabIds.forEach(tabId => {
+      const tab = this.tabsMap.get(tabId);
+      if (tab) {
+        // Remove from old group if any
+        if (tab.groupId) {
+          this.removeTabsFromGroup(tab.groupId, [tabId]);
+        }
+        tab.setGroup(groupId);
+        group.tabIds.push(tabId);
+      }
+    });
+    
+    // Notify UI of changes
+    if (validTabIds.length > 0) {
+      this.notifyGroupsChanged();
+      this.notifyTabsChanged();
+    }
+    
+    return validTabIds.length > 0;
+  }
+
+  /**
+   * Remove tabs from a group
+   */
+  removeTabsFromGroup(groupId: string, tabIds: string[]): boolean {
+    const group = this.tabGroups.get(groupId);
+    if (!group) return false;
+    
+    tabIds.forEach(tabId => {
+      const index = group.tabIds.indexOf(tabId);
+      if (index !== -1) {
+        group.tabIds.splice(index, 1);
+        const tab = this.tabsMap.get(tabId);
+        if (tab) {
+          tab.setGroup(null);
+        }
+      }
+    });
+    
+    // Delete group if empty
+    if (group.tabIds.length === 0) {
+      this.tabGroups.delete(groupId);
+    }
+    
+    // Notify UI of changes
+    this.notifyGroupsChanged();
+    this.notifyTabsChanged();
+    
+    return true;
+  }
+
+  /**
+   * Get next group color (cycles through preset colors)
+   */
+  private getNextGroupColor(): string {
+    const colors = [
+      '#3b82f6', // blue
+      '#10b981', // green
+      '#f59e0b', // amber
+      '#ef4444', // red
+      '#8b5cf6', // violet
+      '#ec4899', // pink
+      '#06b6d4', // cyan
+      '#84cc16', // lime
+    ];
+    return colors[this.groupCounter % colors.length];
+  }
+
+  /**
+   * Get tabs in a group
+   */
+  getTabsInGroup(groupId: string): Tab[] {
+    const group = this.tabGroups.get(groupId);
+    if (!group) return [];
+    
+    return group.tabIds
+      .map(id => this.tabsMap.get(id))
+      .filter((tab): tab is Tab => tab !== undefined);
   }
 }

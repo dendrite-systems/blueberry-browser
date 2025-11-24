@@ -5,10 +5,20 @@ interface TabInfo {
     title: string
     url: string
     isActive: boolean
+    groupId?: string | null
+}
+
+interface TabGroup {
+    id: string
+    name: string
+    color?: string
+    collapsed?: boolean
+    tabIds: string[]
 }
 
 interface BrowserContextType {
     tabs: TabInfo[]
+    groups: TabGroup[]
     activeTab: TabInfo | null
     isLoading: boolean
 
@@ -17,6 +27,12 @@ interface BrowserContextType {
     closeTab: (tabId: string) => Promise<void>
     switchTab: (tabId: string) => Promise<void>
     refreshTabs: () => Promise<void>
+
+    // Tab group management
+    createTabGroup: (name: string, tabIds: string[], color?: string) => Promise<void>
+    updateTabGroup: (groupId: string, updates: Partial<Omit<TabGroup, 'id'>>) => Promise<void>
+    deleteTabGroup: (groupId: string) => Promise<void>
+    refreshGroups: () => Promise<void>
 
     // Navigation
     navigateToUrl: (url: string) => Promise<void>
@@ -41,6 +57,7 @@ export const useBrowser = () => {
 
 export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [tabs, setTabs] = useState<TabInfo[]>([])
+    const [groups, setGroups] = useState<TabGroup[]>([])
     const [isLoading, setIsLoading] = useState(false)
 
     const activeTab = tabs.find(tab => tab.isActive) || null
@@ -53,6 +70,49 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
             console.error('Failed to refresh tabs:', error)
         }
     }, [])
+
+    // Load tabs on mount and listen for updates
+    useEffect(() => {
+        // Initial load
+        refreshTabs()
+
+        // Listen for tab updates from main process
+        const handleTabsUpdated = () => {
+            refreshTabs()
+        }
+
+        window.electron.ipcRenderer.on('tabs-updated', handleTabsUpdated)
+
+        return () => {
+            window.electron.ipcRenderer.removeListener('tabs-updated', handleTabsUpdated)
+        }
+    }, [refreshTabs])
+
+    const refreshGroups = useCallback(async () => {
+        try {
+            const groupsData = await window.electron.ipcRenderer.invoke('get-tab-groups')
+            setGroups(groupsData)
+        } catch (error) {
+            console.error('Failed to refresh groups:', error)
+        }
+    }, [])
+
+    // Load groups on mount and listen for updates
+    useEffect(() => {
+        // Initial load
+        refreshGroups()
+
+        // Listen for group updates from main process
+        const handleGroupsUpdated = () => {
+            refreshGroups()
+        }
+
+        window.electron.ipcRenderer.on('groups-updated', handleGroupsUpdated)
+
+        return () => {
+            window.electron.ipcRenderer.removeListener('groups-updated', handleGroupsUpdated)
+        }
+    }, [refreshGroups])
 
     const createTab = useCallback(async (url?: string) => {
         setIsLoading(true)
@@ -89,6 +149,36 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setIsLoading(false)
         }
     }, [refreshTabs])
+
+    const createTabGroup = useCallback(async (name: string, tabIds: string[], color?: string) => {
+        try {
+            await window.electron.ipcRenderer.invoke('create-tab-group', name, tabIds, color)
+            await refreshGroups()
+            await refreshTabs()
+        } catch (error) {
+            console.error('Failed to create tab group:', error)
+        }
+    }, [refreshGroups, refreshTabs])
+
+    const updateTabGroup = useCallback(async (groupId: string, updates: Partial<Omit<TabGroup, 'id'>>) => {
+        try {
+            await window.electron.ipcRenderer.invoke('update-tab-group', groupId, updates)
+            await refreshGroups()
+            await refreshTabs()
+        } catch (error) {
+            console.error('Failed to update tab group:', error)
+        }
+    }, [refreshGroups, refreshTabs])
+
+    const deleteTabGroup = useCallback(async (groupId: string) => {
+        try {
+            await window.electron.ipcRenderer.invoke('delete-tab-group', groupId)
+            await refreshGroups()
+            await refreshTabs()
+        } catch (error) {
+            console.error('Failed to delete tab group:', error)
+        }
+    }, [refreshGroups, refreshTabs])
 
     const navigateToUrl = useCallback(async (url: string) => {
         if (!activeTab) return
@@ -156,25 +246,24 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
     }, [])
 
-    // Initialize tabs on mount
     useEffect(() => {
         refreshTabs()
-    }, [refreshTabs])
-
-    // Periodic refresh to keep tabs in sync
-    useEffect(() => {
-        const interval = setInterval(refreshTabs, 2000) // Refresh every 2 seconds
-        return () => clearInterval(interval)
-    }, [refreshTabs])
+        refreshGroups()
+    }, [refreshTabs, refreshGroups])
 
     const value: BrowserContextType = {
         tabs,
+        groups,
         activeTab,
         isLoading,
         createTab,
         closeTab,
         switchTab,
         refreshTabs,
+        createTabGroup,
+        updateTabGroup,
+        deleteTabGroup,
+        refreshGroups,
         navigateToUrl,
         goBack,
         goForward,
@@ -189,4 +278,5 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
         </BrowserContext.Provider>
     )
 }
+
 

@@ -1,11 +1,23 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
 
+interface SynthesisData {
+    type: 'synthesis'
+    title: string
+    content: string
+    sources: Array<{
+        id: string
+        title: string
+        url: string
+    }>
+}
+
 interface Message {
     id: string
     role: 'user' | 'assistant'
     content: string
     timestamp: number
     isStreaming?: boolean
+    synthesisData?: SynthesisData
 }
 
 interface ChatContextType {
@@ -126,9 +138,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
         }
 
-        // Listen for message updates from main process
         const handleMessagesUpdated = (updatedMessages: any[]) => {
-            // Convert CoreMessage format to our frontend Message format
             const convertedMessages = updatedMessages.map((msg: any, index: number) => ({
                 id: `msg-${index}`,
                 role: msg.role,
@@ -136,8 +146,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     ? msg.content 
                     : msg.content.find((p: any) => p.type === 'text')?.text || '',
                 timestamp: Date.now(),
-                isStreaming: false
-            }))
+                isStreaming: false,
+                synthesisData: msg.synthesisData || undefined
+            }));
+            
             setMessages(convertedMessages)
         }
 

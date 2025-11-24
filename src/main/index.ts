@@ -10,8 +10,16 @@ let menu: AppMenu | null = null;
 
 const createWindow = (): Window => {
   const window = new Window();
-  menu = new AppMenu(window);
+  
+  // Register event handlers immediately after Window creation
+  // This ensures IPC handlers are ready when renderers make their first calls
   eventManager = new EventManager(window);
+  
+  menu = new AppMenu(window);
+  
+  // Create the first tab AFTER event handlers are registered
+  window.createTab();
+  
   return window;
 };
 
