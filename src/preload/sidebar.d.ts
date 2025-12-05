@@ -40,6 +40,11 @@ interface DOMBridge {
   execute: <T = unknown>(code: string) => Promise<T>;
 }
 
+interface NavigationEvent {
+  url: string;
+  tabId: string;
+}
+
 interface SidebarAPI {
   // Chat functionality
   sendChatMessage: (request: Partial<ChatRequest>) => Promise<void>;
@@ -49,6 +54,10 @@ interface SidebarAPI {
   getMessages: () => Promise<any[]>;
   onMessagesUpdated: (callback: (messages: any[]) => void) => void;
   removeMessagesUpdatedListener: () => void;
+
+  // Navigation events - for auto-activating apps
+  onTabNavigated: (callback: (data: NavigationEvent) => void) => void;
+  removeTabNavigatedListener: () => void;
 
   // Page content access
   getPageContent: () => Promise<string | null>;
@@ -60,6 +69,10 @@ interface SidebarAPI {
 
   // DOM bridge for mini-apps
   domBridge: DOMBridge;
+
+  // Debug utilities
+  debugLog: (...args: unknown[]) => void;
+  openDevTools: () => Promise<void>;
 }
 
 declare global {

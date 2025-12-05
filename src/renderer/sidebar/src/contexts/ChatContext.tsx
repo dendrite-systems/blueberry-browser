@@ -74,10 +74,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             })
 
             // Messages will be updated via the chat-messages-updated event
+            // isLoading will be set to false when streaming completes (handleChatResponse)
         } catch (error) {
             console.error('Failed to send message:', error)
-        } finally {
-            setIsLoading(false)
+            setIsLoading(false) // Only reset on error, not on success
         }
     }, [])
 

@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react'
 import { useApps } from '../contexts/AppContext'
-import { Sparkles, X, Globe } from 'lucide-react'
+import { Sparkles, X, Globe, Settings } from 'lucide-react'
+import { AppSettings } from './AppSettings'
+import type { MiniApp } from '../lib/types'
 
 export const AppShelf: React.FC = () => {
   const { apps, activeApp, setActiveApp, deleteApp, isLoading } = useApps()
   const [currentOrigin, setCurrentOrigin] = useState<string | null>(null)
+  const [settingsApp, setSettingsApp] = useState<MiniApp | null>(null)
 
   // Track the current tab's origin to enable/disable apps
   useEffect(() => {
@@ -82,6 +85,22 @@ export const AppShelf: React.FC = () => {
               <button
                 onClick={(e) => {
                   e.stopPropagation()
+                  setSettingsApp(app)
+                }}
+                className={`
+                  p-0.5 rounded-full transition-all
+                  ${isActive
+                    ? 'hover:bg-primary-foreground/20 text-primary-foreground/70 hover:text-primary-foreground'
+                    : 'opacity-0 group-hover:opacity-100 hover:bg-background text-muted-foreground hover:text-foreground'
+                  }
+                `}
+                title="App settings"
+              >
+                <Settings size={12} />
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
                   deleteApp(app.id)
                 }}
                 className={`
@@ -99,6 +118,11 @@ export const AppShelf: React.FC = () => {
           )
         })}
       </div>
+
+      {/* Settings Modal */}
+      {settingsApp && (
+        <AppSettings app={settingsApp} onClose={() => setSettingsApp(null)} />
+      )}
     </div>
   )
 }

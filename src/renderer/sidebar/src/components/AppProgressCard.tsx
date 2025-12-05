@@ -42,7 +42,7 @@ const StepIcon: React.FC<{ type: ProgressStep['type']; isLatest: boolean }> = ({
 
 export const AppProgressCard: React.FC<AppProgressCardProps> = ({ steps, isComplete }) => {
   // Group testing steps by selector to avoid too many repeated entries
-  const displaySteps = steps.reduce<ProgressStep[]>((acc, step, index) => {
+  const displaySteps = steps.reduce<ProgressStep[]>((acc, step, _index) => {
     // For testing steps, only keep the last one per selector (with count)
     if (step.type === 'testing' && step.selector) {
       const existingIndex = acc.findIndex(

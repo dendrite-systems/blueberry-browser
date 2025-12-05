@@ -105,6 +105,11 @@ export class Window {
       height: bounds.height - 88, // Subtract topbar height
     });
 
+    // Set up navigation callback to forward URL changes to sidebar
+    tab.onNavigate((url: string, tabId: string) => {
+      this._sideBar.sendNavigationEvent(url, tabId);
+    });
+
     // Store the tab
     this.tabsMap.set(tabId, tab);
 

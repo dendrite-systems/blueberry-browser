@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import type { MiniApp } from '../lib/types'
 import { appStorage } from '../lib/appStorage'
+import { matchesAnyPattern } from '../lib/urlMatcher'
 
 export type ViewMode = 'chat' | 'app'
 
@@ -14,6 +15,11 @@ interface AppContextType {
   saveApp: (app: MiniApp) => Promise<void>
   deleteApp: (id: string) => Promise<void>
   refreshApps: () => Promise<void>
+  // Auto-activate features
+  matchedApps: MiniApp[]
+  currentUrl: string | null
+  updateAppTriggers: (appId: string, triggers: MiniApp['triggers']) => Promise<void>
+  findMatchingApps: (url: string) => MiniApp[]
 }
 
 const AppContext = createContext<AppContextType | null>(null)
@@ -23,6 +29,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeApp, setActiveAppState] = useState<MiniApp | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [viewMode, setViewMode] = useState<ViewMode>('chat')
+  const [matchedApps, setMatchedApps] = useState<MiniApp[]>([])
+  const [currentUrl, setCurrentUrl] = useState<string | null>(null)
+  const appsRef = useRef<MiniApp[]>([])
 
   // Auto-switch to app view when an app becomes active
   const setActiveApp = useCallback((app: MiniApp | null) => {
@@ -54,7 +63,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveApp(null)
     }
     await refreshApps()
-  }, [activeApp, refreshApps])
+  }, [activeApp, refreshApps, setActiveApp])
+
+  // Find apps that match a given URL
+  const findMatchingApps = useCallback((url: string): MiniApp[] => {
+    return appsRef.current.filter(app => {
+      if (!app.triggers?.urlPatterns?.length) return false
+      return matchesAnyPattern(url, app.triggers.urlPatterns)
+    })
+  }, [])
+
+  // Update app triggers
+  const updateAppTriggers = useCallback(async (appId: string, triggers: MiniApp['triggers']) => {
+    const app = apps.find(a => a.id === appId)
+    if (!app) return
+
+    const updatedApp: MiniApp = { ...app, triggers }
+    await appStorage.saveApp(updatedApp)
+    await refreshApps()
+  }, [apps, refreshApps])
+
+  // Keep appsRef in sync with apps state
+  useEffect(() => {
+    appsRef.current = apps
+  }, [apps])
+
+  // Handle navigation events
+  useEffect(() => {
+    const handleNavigation = ({ url }: { url: string; tabId: string }) => {
+      setCurrentUrl(url)
+      const matched = findMatchingApps(url)
+      setMatchedApps(matched)
+
+      // If there's exactly one matching app with autoRun enabled, activate it
+      if (matched.length === 1 && matched[0].triggers?.autoRun) {
+        setActiveApp(matched[0])
+      }
+    }
+
+    window.sidebarAPI?.onTabNavigated(handleNavigation)
+
+    return () => {
+      window.sidebarAPI?.removeTabNavigatedListener()
+    }
+  }, [findMatchingApps, setActiveApp])
 
   useEffect(() => {
     refreshApps()
@@ -71,6 +123,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveApp,
       deleteApp,
       refreshApps,
+      matchedApps,
+      currentUrl,
+      updateAppTriggers,
+      findMatchingApps,
     }}>
       {children}
     </AppContext.Provider>

@@ -45,6 +45,15 @@ const sidebarAPI = {
     electronAPI.ipcRenderer.removeAllListeners("chat-messages-updated");
   },
 
+  // Navigation events - for auto-activating apps
+  onTabNavigated: (callback: (data: { url: string; tabId: string }) => void) => {
+    electronAPI.ipcRenderer.on("tab-navigated", (_, data) => callback(data));
+  },
+
+  removeTabNavigatedListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("tab-navigated");
+  },
+
   // Page content access
   getPageContent: () => electronAPI.ipcRenderer.invoke("get-page-content"),
   getPageText: () => electronAPI.ipcRenderer.invoke("get-page-text"),

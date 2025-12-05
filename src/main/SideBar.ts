@@ -110,4 +110,9 @@ export class SideBar {
   openDevTools(): void {
     this.webContentsView.webContents.openDevTools({ mode: 'detach' });
   }
+
+  // Send navigation event to the sidebar renderer
+  sendNavigationEvent(url: string, tabId: string): void {
+    this.webContentsView.webContents.send('tab-navigated', { url, tabId });
+  }
 }

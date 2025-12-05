@@ -4,6 +4,7 @@ import { AppProvider, useApps } from './contexts/AppContext'
 import { Chat } from './components/Chat'
 import { AppShelf } from './components/AppShelf'
 import { AppContainer } from './components/AppContainer'
+import { MatchedAppsBar } from './components/MatchedAppsBar'
 import { useDarkMode } from '@common/hooks/useDarkMode'
 
 const SidebarContent: React.FC = () => {
@@ -43,6 +44,7 @@ const SidebarContent: React.FC = () => {
                 </button>
             </div>
 
+            <MatchedAppsBar />
             <AppShelf />
 
             <div className="flex-1 flex flex-col min-h-0">

@@ -1,5 +1,7 @@
 import { NativeImage, WebContentsView } from "electron";
 
+export type NavigationCallback = (url: string, tabId: string) => void;
+
 export class Tab {
   private webContentsView: WebContentsView;
   private _id: string;
@@ -7,6 +9,7 @@ export class Tab {
   private _url: string;
   private _isVisible: boolean = false;
   private _faviconUrl: string | null = null;
+  private onNavigateCallback: NavigationCallback | null = null;
 
   constructor(id: string, url: string = "https://www.google.com") {
     this._id = id;
@@ -40,10 +43,12 @@ export class Tab {
     this.webContentsView.webContents.on("did-navigate", (_, url) => {
       this._url = url;
       this._faviconUrl = null;
+      this.onNavigateCallback?.(url, this._id);
     });
 
     this.webContentsView.webContents.on("did-navigate-in-page", (_, url) => {
       this._url = url;
+      this.onNavigateCallback?.(url, this._id);
     });
 
     // Track favicon updates
@@ -81,6 +86,11 @@ export class Tab {
 
   get view(): WebContentsView {
     return this.webContentsView;
+  }
+
+  // Set navigation callback
+  onNavigate(callback: NavigationCallback): void {
+    this.onNavigateCallback = callback;
   }
 
   // Public methods
