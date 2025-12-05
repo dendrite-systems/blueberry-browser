@@ -1,11 +1,12 @@
 import { WebContents } from "electron";
-import { streamText, type LanguageModel, type CoreMessage } from "ai";
+import { streamText, tool, type LanguageModel, type CoreMessage } from "ai";
+import { z } from "zod";
 import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
-import { generateApp, type GeneratedApp } from "./AppGeneratorAgent";
+import { generateApp, type GeneratedApp, type ProgressStep } from "./AppGeneratorAgent";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -120,14 +121,9 @@ export class LLMClient {
         return;
       }
 
-      // Check if this is an app generation request
-      if (this.isAppRequest(request.message)) {
-        await this.handleAppGeneration(request);
-      } else {
-        // Regular chat - use streaming
-        const messages = await this.prepareMessagesWithContext(request);
-        await this.streamResponse(messages, request.messageId);
-      }
+      // Use streaming with tools - LLM decides when to create apps
+      const messages = await this.prepareMessagesWithContext(request);
+      await this.streamResponseWithTools(messages, request);
     } catch (error) {
       console.error("Error in LLM request:", error);
       this.handleStreamError(error, request.messageId);
@@ -135,26 +131,81 @@ export class LLMClient {
   }
 
   /**
-   * Detect if user is asking to create an app/extractor
+   * Stream response with tool calling capability
    */
-  private isAppRequest(message: string): boolean {
-    const lowerMessage = message.toLowerCase();
-    const appKeywords = [
-      'create an app',
-      'make an app',
-      'build an app',
-      'write an app',
-      'create app',
-      'make app',
-      'extract',
-      'scrape',
-      'get all the',
-      'get the list',
-      'list all',
-      'find all',
-      'collect all',
-    ];
-    return appKeywords.some(keyword => lowerMessage.includes(keyword));
+  private async streamResponseWithTools(
+    messages: CoreMessage[],
+    request: ChatRequest
+  ): Promise<void> {
+    if (!this.model) {
+      throw new Error("Model not initialized");
+    }
+
+    try {
+      const result = await streamText({
+        model: this.model,
+        messages,
+        temperature: DEFAULT_TEMPERATURE,
+        maxRetries: 3,
+        tools: {
+          createMiniApp: tool({
+            description: `Create a mini-app to extract data or interact with the current web page.
+Use this tool when the user wants to:
+- Extract specific data from the page (titles, links, prices, etc.)
+- Create a reusable tool for the current site
+- Scrape or collect information from the page
+- Build any interactive feature that works with page content`,
+            inputSchema: z.object({
+              userRequest: z.string().describe('Description of what the user wants the app to do'),
+            }),
+            execute: async ({ userRequest }) => {
+              // Return the user request - actual handling happens in stream processing
+              return { userRequest, triggered: true };
+            },
+          }),
+        },
+      });
+
+      // Process the stream
+      let accumulatedText = "";
+      const messageIndex = this.messages.length;
+      this.messages.push({ role: "assistant", content: "" });
+
+      for await (const part of result.fullStream) {
+        if (part.type === 'text-delta') {
+          // AI SDK v5 uses 'text' property, not 'textDelta'
+          const delta = (part as any).text ?? '';
+          if (delta) {
+            accumulatedText += delta;
+            this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
+            this.sendMessagesToRenderer();
+            this.sendStreamChunk(request.messageId, { content: delta, isComplete: false });
+          }
+        } else if (part.type === 'tool-call' && part.toolName === 'createMiniApp') {
+          // Tool was called - trigger app generation
+          const toolInput = part.input as { userRequest: string };
+
+          // Clear current message and start app generation
+          this.messages.splice(messageIndex, 1);
+          this.sendMessagesToRenderer();
+
+          // Run app generation with the user's request
+          await this.handleAppGeneration({
+            message: toolInput.userRequest,
+            messageId: request.messageId,
+          });
+          return;
+        }
+      }
+
+      // Stream completed without tool call
+      this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
+      this.sendMessagesToRenderer();
+      this.sendStreamChunk(request.messageId, { content: accumulatedText, isComplete: true });
+
+    } catch (error) {
+      throw error;
+    }
   }
 
   /**
@@ -181,14 +232,19 @@ export class LLMClient {
       console.error("Failed to get page HTML:", error);
     }
 
-    // Send initial "thinking" message
+    // Track progress steps for display
+    const progressSteps: ProgressStep[] = [];
+
+    // Send initial progress block
     const thinkingIndex = this.messages.length;
+    const formatProgress = () => `\`\`\`progress\n${JSON.stringify(progressSteps)}\n\`\`\``;
+
     this.messages.push({
       role: "assistant",
-      content: "Creating app...",
+      content: formatProgress(),
     });
     this.sendMessagesToRenderer();
-    this.sendStreamChunk(request.messageId, { content: "Creating app...", isComplete: false });
+    this.sendStreamChunk(request.messageId, { content: formatProgress(), isComplete: false });
 
     try {
       // Use the agent to generate the app
@@ -199,29 +255,37 @@ export class LLMClient {
         tab: activeTab,
         model: this.model,
         maxSteps: 10,
-        onProgress: (message) => {
-          // Update the thinking message with progress
+        onProgress: (step) => {
+          progressSteps.push(step);
+          // Update the message with progress steps
           this.messages[thinkingIndex] = {
             role: "assistant",
-            content: message,
+            content: formatProgress(),
           };
           this.sendMessagesToRenderer();
-          this.sendStreamChunk(request.messageId, { content: message, isComplete: false });
+          this.sendStreamChunk(request.messageId, { content: formatProgress(), isComplete: false });
         },
       });
 
       if (result.success && result.app) {
-        // Format as app block for the renderer to parse
+        // Add done step
+        progressSteps.push({ type: 'done', message: 'App created successfully!' });
+
+        // Format final message with progress + app block
         const appBlock = this.formatAppBlock(result.app);
+        const finalContent = `${formatProgress()}\n\n${appBlock}`;
+
         this.messages[thinkingIndex] = {
           role: "assistant",
-          content: appBlock,
+          content: finalContent,
         };
         this.sendMessagesToRenderer();
-        this.sendStreamChunk(request.messageId, { content: appBlock, isComplete: true });
+        this.sendStreamChunk(request.messageId, { content: finalContent, isComplete: true });
       } else {
         // Agent failed - show error
-        const errorMsg = `I couldn't create the app: ${result.error || 'Unknown error'}\n\nSteps taken:\n${result.steps.map(s => `- ${s.tool}: ${JSON.stringify(s.input)}`).join('\n')}`;
+        progressSteps.push({ type: 'error', message: result.error || 'Unknown error' });
+
+        const errorMsg = `${formatProgress()}\n\nI couldn't create the app: ${result.error || 'Unknown error'}`;
         this.messages[thinkingIndex] = {
           role: "assistant",
           content: errorMsg,
@@ -231,9 +295,11 @@ export class LLMClient {
       }
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      progressSteps.push({ type: 'error', message: errorMsg });
+
       this.messages[thinkingIndex] = {
         role: "assistant",
-        content: `Error generating app: ${errorMsg}`,
+        content: `${formatProgress()}\n\nError generating app: ${errorMsg}`,
       };
       this.sendMessagesToRenderer();
       this.sendStreamChunk(request.messageId, { content: `Error: ${errorMsg}`, isComplete: true });
@@ -321,130 +387,29 @@ ${JSON.stringify(app, null, 2)}
       "If the user asks about specific content, refer to the page content and/or screenshot provided."
     );
 
-    parts.push(this.getAppGenerationPrompt());
+    parts.push(this.getToolInstructions());
 
     return parts.join("\n");
   }
 
-  private getAppGenerationPrompt(): string {
+  private getToolInstructions(): string {
     return `
-## Mini-App Generation
+## Available Tools
 
-You can create mini-apps when the user asks. Respond with a JSON block in this format:
+You have access to a \`createMiniApp\` tool that creates interactive mini-apps to extract data or interact with the current web page.
 
-\`\`\`app
-{
-  "name": "App Name",
-  "description": "Brief description",
-  "script": "// JavaScript code - use the APIs below",
-  "ui": "<div>HTML for display</div>"
-}
-\`\`\`
+Use this tool when the user asks to:
+- Extract specific data (titles, links, prices, products, etc.)
+- Collect or scrape information from the page
+- Create a reusable tool for the site
+- Build any feature that needs to read or interact with page content
 
-### Available APIs in script:
-
-**DOM Access (reads from the current webpage):**
-- \`await domBridge.query(selector)\` - Get first matching element: {tagName, text, html, attributes}
-- \`await domBridge.queryAll(selector)\` - Get all matching elements as array
-- \`await domBridge.click(selector)\` - Click an element
-- \`await domBridge.fill(selector, value)\` - Fill an input field
-- \`await domBridge.getAttribute(selector, attr)\` - Get attribute value
-- \`await domBridge.execute(code)\` - Run arbitrary JS in page context
-
-**Persistent Storage:**
-- \`await storage.get(key)\` - Retrieve saved data
-- \`await storage.set(key, value)\` - Save data
-
-**Return Value:**
-- Return data from script to display it as output (arrays show as lists, objects as JSON)
-
-### IMPORTANT: Use the HTML structure provided above to find correct CSS selectors!
-
-### Example - Title Extractor:
-\`\`\`app
-{
-  "name": "Title Extractor",
-  "description": "Extracts titles from the page",
-  "script": "const items = await domBridge.queryAll('.titleline > a'); return items.map(i => i.text);",
-  "ui": "<h3>Extracted Titles:</h3>"
-}
-\`\`\`
-
-Only generate apps when explicitly asked. For normal questions, respond conversationally.`;
+For normal questions and conversations, respond directly without using the tool.`;
   }
 
   private truncateText(text: string, maxLength: number): string {
     if (text.length <= maxLength) return text;
     return text.substring(0, maxLength) + "...";
-  }
-
-  private async streamResponse(
-    messages: CoreMessage[],
-    messageId: string
-  ): Promise<void> {
-    if (!this.model) {
-      throw new Error("Model not initialized");
-    }
-
-    try {
-      const result = await streamText({
-        model: this.model,
-        messages,
-        temperature: DEFAULT_TEMPERATURE,
-        maxRetries: 3,
-        abortSignal: undefined, // Could add abort controller for cancellation
-      });
-
-      await this.processStream(result.textStream, messageId);
-    } catch (error) {
-      throw error; // Re-throw to be handled by the caller
-    }
-  }
-
-  private async processStream(
-    textStream: AsyncIterable<string>,
-    messageId: string
-  ): Promise<void> {
-    let accumulatedText = "";
-
-    // Create a placeholder assistant message
-    const assistantMessage: CoreMessage = {
-      role: "assistant",
-      content: "",
-    };
-    
-    // Keep track of the index for updates
-    const messageIndex = this.messages.length;
-    this.messages.push(assistantMessage);
-
-    for await (const chunk of textStream) {
-      accumulatedText += chunk;
-
-      // Update assistant message content
-      this.messages[messageIndex] = {
-        role: "assistant",
-        content: accumulatedText,
-      };
-      this.sendMessagesToRenderer();
-
-      this.sendStreamChunk(messageId, {
-        content: chunk,
-        isComplete: false,
-      });
-    }
-
-    // Final update with complete content
-    this.messages[messageIndex] = {
-      role: "assistant",
-      content: accumulatedText,
-    };
-    this.sendMessagesToRenderer();
-
-    // Send the final complete signal
-    this.sendStreamChunk(messageId, {
-      content: accumulatedText,
-      isComplete: true,
-    });
   }
 
   private handleStreamError(error: unknown, messageId: string): void {

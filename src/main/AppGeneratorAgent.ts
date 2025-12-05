@@ -20,6 +20,13 @@ const AppSchema = z.object({
 
 export type GeneratedApp = z.infer<typeof AppSchema>;
 
+export interface ProgressStep {
+  type: 'analyzing' | 'testing' | 'creating' | 'done' | 'error';
+  message: string;
+  selector?: string;
+  count?: number;
+}
+
 interface GenerateAppOptions {
   userRequest: string;
   pageUrl: string | null;
@@ -27,7 +34,7 @@ interface GenerateAppOptions {
   tab: Tab;
   model: LanguageModel;
   maxSteps?: number;
-  onProgress?: (message: string) => void;
+  onProgress?: (step: ProgressStep) => void;
 }
 
 interface GenerateAppResult {
@@ -61,7 +68,7 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
   const steps: StepInfo[] = [];
 
   try {
-    onProgress?.('Analyzing page structure...');
+    onProgress?.({ type: 'analyzing', message: 'Analyzing page structure...' });
 
     const result = await generateText({
       model,
@@ -74,7 +81,7 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
             selector: z.string().describe('CSS selector to test against the page'),
           }),
           execute: async ({ selector }) => {
-            onProgress?.(`Testing selector: ${selector}`);
+            onProgress?.({ type: 'testing', message: `Testing selector`, selector });
 
             try {
               const elements = await tab.runJs(`
@@ -89,12 +96,23 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
                     }))
                   };
                 })()
-              `);
+              `) as { count: number; preview: unknown[] };
+
+              // Emit result count
+              onProgress?.({
+                type: 'testing',
+                message: elements.count > 0
+                  ? `Found ${elements.count} elements`
+                  : 'No elements found',
+                selector,
+                count: elements.count
+              });
 
               steps.push({ tool: 'testSelector', input: { selector }, output: elements });
               return elements;
             } catch (error) {
               const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+              onProgress?.({ type: 'error', message: errorMsg, selector });
               steps.push({ tool: 'testSelector', input: { selector }, output: { error: errorMsg } });
               return { count: 0, preview: [], error: errorMsg };
             }
@@ -105,7 +123,7 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
           description: APP_GENERATOR_PROMPTS.TOOLS.FINALIZE_APP,
           inputSchema: AppSchema,
           execute: async (app) => {
-            onProgress?.(`Creating app: ${app.name}`);
+            onProgress?.({ type: 'creating', message: `Creating app: ${app.name}` });
             steps.push({ tool: 'finalizeApp', input: app, output: 'success' });
             return { success: true, app };
           },

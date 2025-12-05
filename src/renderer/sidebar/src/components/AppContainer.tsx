@@ -159,43 +159,56 @@ export const AppContainer: React.FC = () => {
               <style>{activeApp.styles}</style>
             )}
 
-            {customHtml ? (
-              <div
-                className="app-content"
-                dangerouslySetInnerHTML={{ __html: customHtml }}
-              />
-            ) : activeApp.ui ? (
-              <div
-                className="app-content"
-                dangerouslySetInnerHTML={{ __html: activeApp.ui }}
-              />
-            ) : null}
-
+            {/* Render output results */}
             {output !== null && (
-              <div className="mt-4">
+              <div className="app-results">
                 {Array.isArray(output) ? (
-                  <div className="space-y-2">
-                    {output.length === 0 ? (
-                      <p className="text-sm text-muted-foreground py-4 text-center">
-                        No results found
-                      </p>
-                    ) : (
-                      output.map((item, i) => (
+                  output.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center">
+                      <div className="w-10 h-10 rounded-xl bg-muted/50 flex items-center justify-center mb-3">
+                        <Box className="w-5 h-5 text-muted-foreground" />
+                      </div>
+                      <p className="text-sm text-muted-foreground">No results found</p>
+                      <p className="text-xs text-muted-foreground/70 mt-1">Try a different page or selector</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {output.length} {output.length === 1 ? 'result' : 'results'}
+                        </span>
+                      </div>
+                      {output.map((item, i) => (
                         <div
                           key={i}
-                          className="p-3 bg-muted/50 rounded-lg text-sm break-all"
+                          className="group p-3 bg-muted/30 hover:bg-muted/50 rounded-xl text-sm transition-colors"
                         >
-                          {typeof item === 'string' ? item : JSON.stringify(item)}
+                          <div className="flex items-start gap-3">
+                            <span className="flex-shrink-0 w-6 h-6 rounded-lg bg-primary/10 flex items-center justify-center text-xs font-medium text-primary">
+                              {i + 1}
+                            </span>
+                            <span className="flex-1 min-w-0 break-words">
+                              {typeof item === 'string' ? item : JSON.stringify(item)}
+                            </span>
+                          </div>
                         </div>
-                      ))
-                    )}
-                  </div>
+                      ))}
+                    </div>
+                  )
                 ) : (
-                  <pre className="p-3 bg-muted/50 rounded-lg text-xs overflow-auto whitespace-pre-wrap font-mono">
+                  <pre className="p-4 bg-muted/30 rounded-xl text-xs overflow-auto whitespace-pre-wrap font-mono">
                     {typeof output === 'string' ? output : JSON.stringify(output, null, 2)}
                   </pre>
                 )}
               </div>
+            )}
+
+            {/* Show custom HTML if provided */}
+            {customHtml && (
+              <div
+                className="app-content mt-4"
+                dangerouslySetInnerHTML={{ __html: customHtml }}
+              />
             )}
           </>
         )}

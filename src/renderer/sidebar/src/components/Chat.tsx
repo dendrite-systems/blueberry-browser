@@ -7,6 +7,7 @@ import { useChat } from '../contexts/ChatContext'
 import { useApps } from '../contexts/AppContext'
 import { parseAppFromMessage, hasAppBlock, hasIncompleteAppBlock, stripAppBlock } from '../lib/parseApp'
 import { AppCreationCard } from './AppCreationCard'
+import { AppProgressCard, parseProgressFromMessage, hasProgressBlock, stripProgressBlock } from './AppProgressCard'
 import { cn } from '@common/lib/utils'
 import { Button } from '@common/components/Button'
 
@@ -124,12 +125,26 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
     isStreaming
 }) => {
     const hasApp = hasAppBlock(content) || hasIncompleteAppBlock(content)
-    const strippedContent = hasApp ? stripAppBlock(content) : content
+    const hasProgress = hasProgressBlock(content)
+    const progressSteps = hasProgress ? parseProgressFromMessage(content) : null
     const isAppStreaming = hasIncompleteAppBlock(content)
+
+    // Strip both progress and app blocks from displayed text
+    let strippedContent = content
+    if (hasProgress) strippedContent = stripProgressBlock(strippedContent)
+    if (hasApp) strippedContent = stripAppBlock(strippedContent)
+
+    // Determine if progress is complete (has done/error or has app block)
+    const progressComplete = hasApp || progressSteps?.some(s => s.type === 'done' || s.type === 'error')
 
     return (
         <div className="relative w-full animate-fade-in">
             <div className="py-1">
+                {/* Show progress card if there's a progress block */}
+                {hasProgress && progressSteps && (
+                    <AppProgressCard steps={progressSteps} isComplete={!!progressComplete} />
+                )}
+
                 {/* Show app creation card if there's an app block */}
                 {hasApp && (
                     <AppCreationCard content={content} isStreaming={isAppStreaming} />
@@ -137,7 +152,7 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
 
                 {/* Show remaining text content */}
                 {strippedContent && (
-                    isStreaming && !hasApp ? (
+                    isStreaming && !hasApp && !hasProgress ? (
                         <StreamingText content={strippedContent} />
                     ) : (
                         <Markdown content={strippedContent} />
