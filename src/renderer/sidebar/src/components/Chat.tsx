@@ -2,8 +2,11 @@ import React, { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
-import { ArrowUp, Square, Sparkles, Plus } from 'lucide-react'
+import { ArrowUp, Plus } from 'lucide-react'
 import { useChat } from '../contexts/ChatContext'
+import { useApps } from '../contexts/AppContext'
+import { parseAppFromMessage, hasAppBlock, hasIncompleteAppBlock, stripAppBlock } from '../lib/parseApp'
+import { AppCreationCard } from './AppCreationCard'
 import { cn } from '@common/lib/utils'
 import { Button } from '@common/components/Button'
 
@@ -52,13 +55,12 @@ const StreamingText: React.FC<{ content: string }> = ({ content }) => {
     const [currentIndex, setCurrentIndex] = useState(0)
 
     useEffect(() => {
-        if (currentIndex < content.length) {
-            const timer = setTimeout(() => {
-                setDisplayedContent(content.slice(0, currentIndex + 1))
-                setCurrentIndex(currentIndex + 1)
-            }, 10)
-            return () => clearTimeout(timer)
-        }
+        if (currentIndex >= content.length) return
+        const timer = setTimeout(() => {
+            setDisplayedContent(content.slice(0, currentIndex + 1))
+            setCurrentIndex(currentIndex + 1)
+        }, 10)
+        return () => clearTimeout(timer)
     }, [content, currentIndex])
 
     return (
@@ -120,17 +122,31 @@ const Markdown: React.FC<{ content: string }> = ({ content }) => (
 const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = ({
     content,
     isStreaming
-}) => (
-    <div className="relative w-full animate-fade-in">
-        <div className="py-1">
-            {isStreaming ? (
-                <StreamingText content={content} />
-            ) : (
-                <Markdown content={content} />
-            )}
+}) => {
+    const hasApp = hasAppBlock(content) || hasIncompleteAppBlock(content)
+    const strippedContent = hasApp ? stripAppBlock(content) : content
+    const isAppStreaming = hasIncompleteAppBlock(content)
+
+    return (
+        <div className="relative w-full animate-fade-in">
+            <div className="py-1">
+                {/* Show app creation card if there's an app block */}
+                {hasApp && (
+                    <AppCreationCard content={content} isStreaming={isAppStreaming} />
+                )}
+
+                {/* Show remaining text content */}
+                {strippedContent && (
+                    isStreaming && !hasApp ? (
+                        <StreamingText content={strippedContent} />
+                    ) : (
+                        <Markdown content={strippedContent} />
+                    )
+                )}
+            </div>
         </div>
-    </div>
-)
+    )
+}
 
 // Loading Indicator with spinning star
 const LoadingIndicator: React.FC = () => {
@@ -264,7 +280,41 @@ const ConversationTurnComponent: React.FC<{
 // Main Chat Component
 export const Chat: React.FC = () => {
     const { messages, isLoading, sendMessage, clearChat } = useChat()
+    const { saveApp, apps } = useApps()
     const scrollRef = useAutoScroll(messages)
+    const prevMessageCount = useRef(messages.length)
+    const wasLoading = useRef(false)
+
+    // Detect and save apps only when loading finishes with new messages
+    useEffect(() => {
+        const hadLoading = wasLoading.current
+        wasLoading.current = isLoading
+
+        // Only trigger when: was loading -> now not loading -> have new message
+        if (!hadLoading || isLoading) return
+        if (messages.length <= prevMessageCount.current) return
+
+        prevMessageCount.current = messages.length
+
+        const lastMessage = messages[messages.length - 1]
+        if (lastMessage?.role === 'assistant' && hasAppBlock(lastMessage.content)) {
+            const app = parseAppFromMessage(lastMessage.content)
+            if (app) {
+                // Prevent duplicates by checking name+script
+                const exists = apps.some(a => a.name === app.name && a.script === app.script)
+                if (!exists) {
+                    // Fetch current tab info to attach site context
+                    window.sidebarAPI.getActiveTabInfo().then(tabInfo => {
+                        saveApp({
+                            ...app,
+                            originUrl: tabInfo?.url || undefined,
+                            faviconUrl: tabInfo?.faviconUrl || undefined,
+                        })
+                    })
+                }
+            }
+        }
+    }, [messages, isLoading, saveApp, apps])
 
     // Group messages into conversation turns
     const conversationTurns: ConversationTurn[] = []

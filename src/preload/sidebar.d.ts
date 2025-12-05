@@ -20,14 +20,35 @@ interface TabInfo {
   id: string;
   title: string;
   url: string;
+  faviconUrl: string | null;
   isActive: boolean;
+}
+
+interface DOMElementInfo {
+  tagName: string;
+  text: string;
+  html: string;
+  attributes: Record<string, string>;
+}
+
+interface DOMBridge {
+  query: (selector: string) => Promise<DOMElementInfo | null>;
+  queryAll: (selector: string) => Promise<DOMElementInfo[]>;
+  click: (selector: string) => Promise<boolean>;
+  fill: (selector: string, value: string) => Promise<boolean>;
+  getAttribute: (selector: string, attribute: string) => Promise<string | null>;
+  execute: <T = unknown>(code: string) => Promise<T>;
 }
 
 interface SidebarAPI {
   // Chat functionality
-  sendChatMessage: (request: ChatRequest) => Promise<void>;
+  sendChatMessage: (request: Partial<ChatRequest>) => Promise<void>;
   onChatResponse: (callback: (data: ChatResponse) => void) => void;
   removeChatResponseListener: () => void;
+  clearChat: () => Promise<boolean>;
+  getMessages: () => Promise<any[]>;
+  onMessagesUpdated: (callback: (messages: any[]) => void) => void;
+  removeMessagesUpdatedListener: () => void;
 
   // Page content access
   getPageContent: () => Promise<string | null>;
@@ -36,6 +57,9 @@ interface SidebarAPI {
 
   // Tab information
   getActiveTabInfo: () => Promise<TabInfo | null>;
+
+  // DOM bridge for mini-apps
+  domBridge: DOMBridge;
 }
 
 declare global {

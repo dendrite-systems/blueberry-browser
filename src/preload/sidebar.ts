@@ -52,6 +52,27 @@ const sidebarAPI = {
 
   // Tab information
   getActiveTabInfo: () => electronAPI.ipcRenderer.invoke("get-active-tab-info"),
+
+  // DOM bridge for mini-apps to interact with tab content
+  domBridge: {
+    query: (selector: string) =>
+      electronAPI.ipcRenderer.invoke("dom-query", selector),
+    queryAll: (selector: string) =>
+      electronAPI.ipcRenderer.invoke("dom-query-all", selector),
+    click: (selector: string) =>
+      electronAPI.ipcRenderer.invoke("dom-click", selector),
+    fill: (selector: string, value: string) =>
+      electronAPI.ipcRenderer.invoke("dom-fill", selector, value),
+    getAttribute: (selector: string, attribute: string) =>
+      electronAPI.ipcRenderer.invoke("dom-get-attribute", selector, attribute),
+    execute: (code: string) =>
+      electronAPI.ipcRenderer.invoke("dom-execute", code),
+  },
+
+  // Debug utilities
+  openDevTools: () => electronAPI.ipcRenderer.invoke("open-sidebar-devtools"),
+  debugLog: (...args: unknown[]) =>
+    electronAPI.ipcRenderer.send("debug-log", ...args),
 };
 
 // Use `contextBridge` APIs to expose Electron APIs to

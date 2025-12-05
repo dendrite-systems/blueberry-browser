@@ -9,6 +9,11 @@ let eventManager: EventManager | null = null;
 let menu: AppMenu | null = null;
 
 const createWindow = (): Window => {
+  // Clean up previous event handlers to avoid duplicate registration
+  if (eventManager) {
+    eventManager.cleanup();
+  }
+
   const window = new Window();
   menu = new AppMenu(window);
   eventManager = new EventManager(window);

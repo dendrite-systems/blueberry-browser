@@ -5,6 +5,7 @@ import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
+import { generateApp, type GeneratedApp } from "./AppGeneratorAgent";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -103,46 +104,12 @@ export class LLMClient {
 
   async sendChatMessage(request: ChatRequest): Promise<void> {
     try {
-      // Get screenshot from active tab if available
-      let screenshot: string | null = null;
-      if (this.window) {
-        const activeTab = this.window.activeTab;
-        if (activeTab) {
-          try {
-            const image = await activeTab.screenshot();
-            screenshot = image.toDataURL();
-          } catch (error) {
-            console.error("Failed to capture screenshot:", error);
-          }
-        }
-      }
-
-      // Build user message content with screenshot first, then text
-      const userContent: any[] = [];
-      
-      // Add screenshot as the first part if available
-      if (screenshot) {
-        userContent.push({
-          type: "image",
-          image: screenshot,
-        });
-      }
-      
-      // Add text content
-      userContent.push({
-        type: "text",
-        text: request.message,
-      });
-
-      // Create user message in CoreMessage format
+      // Add user message to history
       const userMessage: CoreMessage = {
         role: "user",
-        content: userContent.length === 1 ? request.message : userContent,
+        content: request.message,
       };
-      
       this.messages.push(userMessage);
-
-      // Send updated messages to renderer
       this.sendMessagesToRenderer();
 
       if (!this.model) {
@@ -153,12 +120,133 @@ export class LLMClient {
         return;
       }
 
-      const messages = await this.prepareMessagesWithContext(request);
-      await this.streamResponse(messages, request.messageId);
+      // Check if this is an app generation request
+      if (this.isAppRequest(request.message)) {
+        await this.handleAppGeneration(request);
+      } else {
+        // Regular chat - use streaming
+        const messages = await this.prepareMessagesWithContext(request);
+        await this.streamResponse(messages, request.messageId);
+      }
     } catch (error) {
       console.error("Error in LLM request:", error);
       this.handleStreamError(error, request.messageId);
     }
+  }
+
+  /**
+   * Detect if user is asking to create an app/extractor
+   */
+  private isAppRequest(message: string): boolean {
+    const lowerMessage = message.toLowerCase();
+    const appKeywords = [
+      'create an app',
+      'make an app',
+      'build an app',
+      'write an app',
+      'create app',
+      'make app',
+      'extract',
+      'scrape',
+      'get all the',
+      'get the list',
+      'list all',
+      'find all',
+      'collect all',
+    ];
+    return appKeywords.some(keyword => lowerMessage.includes(keyword));
+  }
+
+  /**
+   * Handle app generation using the agent with tool calling
+   */
+  private async handleAppGeneration(request: ChatRequest): Promise<void> {
+    if (!this.model || !this.window) {
+      this.sendErrorMessage(request.messageId, "Cannot generate app: window not available");
+      return;
+    }
+
+    const activeTab = this.window.activeTab;
+    if (!activeTab) {
+      this.sendErrorMessage(request.messageId, "Cannot generate app: no active tab");
+      return;
+    }
+
+    // Get page context
+    let pageUrl: string | null = activeTab.url;
+    let pageHtml: string | null = null;
+    try {
+      pageHtml = await activeTab.getTabHtml();
+    } catch (error) {
+      console.error("Failed to get page HTML:", error);
+    }
+
+    // Send initial "thinking" message
+    const thinkingIndex = this.messages.length;
+    this.messages.push({
+      role: "assistant",
+      content: "Creating app...",
+    });
+    this.sendMessagesToRenderer();
+    this.sendStreamChunk(request.messageId, { content: "Creating app...", isComplete: false });
+
+    try {
+      // Use the agent to generate the app
+      const result = await generateApp({
+        userRequest: request.message,
+        pageUrl,
+        pageHtml,
+        tab: activeTab,
+        model: this.model,
+        maxSteps: 10,
+        onProgress: (message) => {
+          // Update the thinking message with progress
+          this.messages[thinkingIndex] = {
+            role: "assistant",
+            content: message,
+          };
+          this.sendMessagesToRenderer();
+          this.sendStreamChunk(request.messageId, { content: message, isComplete: false });
+        },
+      });
+
+      if (result.success && result.app) {
+        // Format as app block for the renderer to parse
+        const appBlock = this.formatAppBlock(result.app);
+        this.messages[thinkingIndex] = {
+          role: "assistant",
+          content: appBlock,
+        };
+        this.sendMessagesToRenderer();
+        this.sendStreamChunk(request.messageId, { content: appBlock, isComplete: true });
+      } else {
+        // Agent failed - show error
+        const errorMsg = `I couldn't create the app: ${result.error || 'Unknown error'}\n\nSteps taken:\n${result.steps.map(s => `- ${s.tool}: ${JSON.stringify(s.input)}`).join('\n')}`;
+        this.messages[thinkingIndex] = {
+          role: "assistant",
+          content: errorMsg,
+        };
+        this.sendMessagesToRenderer();
+        this.sendStreamChunk(request.messageId, { content: errorMsg, isComplete: true });
+      }
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      this.messages[thinkingIndex] = {
+        role: "assistant",
+        content: `Error generating app: ${errorMsg}`,
+      };
+      this.sendMessagesToRenderer();
+      this.sendStreamChunk(request.messageId, { content: `Error: ${errorMsg}`, isComplete: true });
+    }
+  }
+
+  /**
+   * Format a generated app as a markdown code block
+   */
+  private formatAppBlock(app: GeneratedApp): string {
+    return `\`\`\`app
+${JSON.stringify(app, null, 2)}
+\`\`\``;
   }
 
   clearMessages(): void {
@@ -178,7 +266,8 @@ export class LLMClient {
     // Get page context from active tab
     let pageUrl: string | null = null;
     let pageText: string | null = null;
-    
+    let pageHtml: string | null = null;
+
     if (this.window) {
       const activeTab = this.window.activeTab;
       if (activeTab) {
@@ -188,20 +277,25 @@ export class LLMClient {
         } catch (error) {
           console.error("Failed to get page text:", error);
         }
+        try {
+          pageHtml = await activeTab.getTabHtml();
+        } catch (error) {
+          console.error("Failed to get page HTML:", error);
+        }
       }
     }
 
     // Build system message
     const systemMessage: CoreMessage = {
       role: "system",
-      content: this.buildSystemPrompt(pageUrl, pageText),
+      content: this.buildSystemPrompt(pageUrl, pageText, pageHtml),
     };
 
     // Include all messages in history (system + conversation)
     return [systemMessage, ...this.messages];
   }
 
-  private buildSystemPrompt(url: string | null, pageText: string | null): string {
+  private buildSystemPrompt(url: string | null, pageText: string | null, pageHtml: string | null): string {
     const parts: string[] = [
       "You are a helpful AI assistant integrated into a web browser.",
       "You can analyze and discuss web pages with the user.",
@@ -217,12 +311,66 @@ export class LLMClient {
       parts.push(`\nPage content (text):\n${truncatedText}`);
     }
 
+    if (pageHtml) {
+      const truncatedHtml = this.truncateText(pageHtml, MAX_CONTEXT_LENGTH);
+      parts.push(`\nPage HTML structure (use this to write accurate CSS selectors):\n${truncatedHtml}`);
+    }
+
     parts.push(
       "\nPlease provide helpful, accurate, and contextual responses about the current webpage.",
       "If the user asks about specific content, refer to the page content and/or screenshot provided."
     );
 
+    parts.push(this.getAppGenerationPrompt());
+
     return parts.join("\n");
+  }
+
+  private getAppGenerationPrompt(): string {
+    return `
+## Mini-App Generation
+
+You can create mini-apps when the user asks. Respond with a JSON block in this format:
+
+\`\`\`app
+{
+  "name": "App Name",
+  "description": "Brief description",
+  "script": "// JavaScript code - use the APIs below",
+  "ui": "<div>HTML for display</div>"
+}
+\`\`\`
+
+### Available APIs in script:
+
+**DOM Access (reads from the current webpage):**
+- \`await domBridge.query(selector)\` - Get first matching element: {tagName, text, html, attributes}
+- \`await domBridge.queryAll(selector)\` - Get all matching elements as array
+- \`await domBridge.click(selector)\` - Click an element
+- \`await domBridge.fill(selector, value)\` - Fill an input field
+- \`await domBridge.getAttribute(selector, attr)\` - Get attribute value
+- \`await domBridge.execute(code)\` - Run arbitrary JS in page context
+
+**Persistent Storage:**
+- \`await storage.get(key)\` - Retrieve saved data
+- \`await storage.set(key, value)\` - Save data
+
+**Return Value:**
+- Return data from script to display it as output (arrays show as lists, objects as JSON)
+
+### IMPORTANT: Use the HTML structure provided above to find correct CSS selectors!
+
+### Example - Title Extractor:
+\`\`\`app
+{
+  "name": "Title Extractor",
+  "description": "Extracts titles from the page",
+  "script": "const items = await domBridge.queryAll('.titleline > a'); return items.map(i => i.text);",
+  "ui": "<h3>Extracted Titles:</h3>"
+}
+\`\`\`
+
+Only generate apps when explicitly asked. For normal questions, respond conversationally.`;
   }
 
   private truncateText(text: string, maxLength: number): string {

@@ -6,6 +6,7 @@ export class Tab {
   private _title: string;
   private _url: string;
   private _isVisible: boolean = false;
+  private _faviconUrl: string | null = null;
 
   constructor(id: string, url: string = "https://www.google.com") {
     this._id = id;
@@ -38,10 +39,18 @@ export class Tab {
     // Update URL when navigation occurs
     this.webContentsView.webContents.on("did-navigate", (_, url) => {
       this._url = url;
+      this._faviconUrl = null;
     });
 
     this.webContentsView.webContents.on("did-navigate-in-page", (_, url) => {
       this._url = url;
+    });
+
+    // Track favicon updates
+    this.webContentsView.webContents.on("page-favicon-updated", (_, favicons) => {
+      if (favicons.length > 0) {
+        this._faviconUrl = favicons[0];
+      }
     });
   }
 
@@ -56,6 +65,10 @@ export class Tab {
 
   get url(): string {
     return this._url;
+  }
+
+  get faviconUrl(): string | null {
+    return this._faviconUrl;
   }
 
   get isVisible(): boolean {
@@ -90,11 +103,11 @@ export class Tab {
   }
 
   async getTabHtml(): Promise<string> {
-    return await this.runJs("return document.documentElement.outerHTML");
+    return await this.runJs("document.documentElement.outerHTML");
   }
 
   async getTabText(): Promise<string> {
-    return await this.runJs("return document.documentElement.innerText");
+    return await this.runJs("document.documentElement.innerText");
   }
 
   loadURL(url: string): Promise<void> {

@@ -19,6 +19,9 @@ export class EventManager {
     // Page content events
     this.handlePageContentEvents();
 
+    // DOM bridge for mini-apps
+    this.handleDOMBridgeEvents();
+
     // Dark mode events
     this.handleDarkModeEvents();
 
@@ -141,6 +144,7 @@ export class EventManager {
           id: activeTab.id,
           url: activeTab.url,
           title: activeTab.title,
+          faviconUrl: activeTab.faviconUrl,
           canGoBack: activeTab.webContents.canGoBack(),
           canGoForward: activeTab.webContents.canGoForward(),
         };
@@ -211,6 +215,86 @@ export class EventManager {
     });
   }
 
+  private handleDOMBridgeEvents(): void {
+    ipcMain.handle("dom-query", async (_, selector: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return null;
+      return await tab.runJs(`
+        (() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return null;
+          return {
+            tagName: el.tagName,
+            text: el.innerText,
+            html: el.innerHTML,
+            attributes: Object.fromEntries([...el.attributes].map(a => [a.name, a.value]))
+          };
+        })()
+      `);
+    });
+
+    ipcMain.handle("dom-query-all", async (_, selector: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return [];
+      return await tab.runJs(`
+        (() => {
+          return [...document.querySelectorAll(${JSON.stringify(selector)})].map(el => ({
+            tagName: el.tagName,
+            text: el.innerText?.substring(0, 500),
+            html: el.innerHTML?.substring(0, 1000),
+            attributes: Object.fromEntries([...el.attributes].map(a => [a.name, a.value]))
+          }));
+        })()
+      `);
+    });
+
+    ipcMain.handle("dom-click", async (_, selector: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return false;
+      return await tab.runJs(`
+        (() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (el) { el.click(); return true; }
+          return false;
+        })()
+      `);
+    });
+
+    ipcMain.handle("dom-fill", async (_, selector: string, value: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return false;
+      return await tab.runJs(`
+        (() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (el) {
+            el.value = ${JSON.stringify(value)};
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+          }
+          return false;
+        })()
+      `);
+    });
+
+    ipcMain.handle("dom-get-attribute", async (_, selector: string, attribute: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return null;
+      return await tab.runJs(`
+        (() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          return el ? el.getAttribute(${JSON.stringify(attribute)}) : null;
+        })()
+      `);
+    });
+
+    ipcMain.handle("dom-execute", async (_, code: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return null;
+      return await tab.runJs(code);
+    });
+  }
+
   private handleDarkModeEvents(): void {
     // Dark mode broadcasting
     ipcMain.on("dark-mode-changed", (event, isDarkMode) => {
@@ -221,6 +305,17 @@ export class EventManager {
   private handleDebugEvents(): void {
     // Ping test
     ipcMain.on("ping", () => console.log("pong"));
+
+    // Open sidebar devtools
+    ipcMain.handle("open-sidebar-devtools", () => {
+      this.mainWindow.sidebar.openDevTools();
+      return true;
+    });
+
+    // Log from renderer to main process
+    ipcMain.on("debug-log", (_, ...args) => {
+      console.log("[Sidebar]", ...args);
+    });
   }
 
   private broadcastDarkMode(sender: WebContents, isDarkMode: boolean): void {
