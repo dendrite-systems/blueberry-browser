@@ -159,12 +159,19 @@ export class LLMClient {
         maxSteps: 3, // Allow model to respond after tool use
         tools: {
           createMiniApp: tool({
-            description: `Create a mini-app to extract data or interact with the current web page.
-Use this tool when the user wants to:
-- Extract specific data from the page (titles, links, prices, etc.)
-- Create a reusable tool for the current site
-- Scrape or collect information from the page
-- Build any interactive feature that works with page content`,
+            description: `Create a mini-app for one of two purposes:
+
+1. EXTRACTION: Extract data from the current web page
+   - Get titles, links, prices, or other data from the page
+   - Scrape or collect information
+
+2. CRUD/TRACKING: Manage user data with the CrudApp framework
+   - Track lists of things (jobs, expenses, tasks, contacts)
+   - Create data management apps with sortable tables and forms
+   - Build persistent apps that store data locally
+
+Use CRUD when user says: "track", "manage", "log", "list of", "tracker"
+Use EXTRACTION when user says: "from this page", "extract", "scrape", "get from"`,
             inputSchema: z.object({
               userRequest: z.string().describe('Description of what the user wants the app to do'),
             }),
@@ -263,7 +270,12 @@ IMPORTANT for scripts:
           }
         } else if (part.type === 'tool-call' && part.toolName === 'createMiniApp') {
           // Tool was called - trigger app generation
-          const toolInput = (part as any).args as { userRequest: string };
+          console.log('[LLMClient] createMiniApp tool called, part:', JSON.stringify(part, null, 2));
+          const toolInput = (part as any).args as { userRequest: string } | undefined;
+
+          // Get the user request - use tool args or fallback to original message
+          const userRequest = toolInput?.userRequest || request.message;
+          console.log('[LLMClient] Using request:', userRequest);
 
           // Clear current message and start app generation
           this.messages.splice(messageIndex, 1);
@@ -271,7 +283,7 @@ IMPORTANT for scripts:
 
           // Run app generation with the user's request
           await this.handleAppGeneration({
-            message: toolInput.userRequest,
+            message: userRequest,
             messageId: request.messageId,
           });
           return;

@@ -14,9 +14,25 @@ import { APP_GENERATOR_PROMPTS } from './prompts';
 const AppSchema = z.object({
   name: z.string().describe('Short, descriptive name for the app'),
   description: z.string().describe('Brief description of what the app does'),
-  script: z.string().describe('JavaScript code using domBridge API'),
-  ui: z.string().describe('HTML template for displaying results'),
+  script: z.string().describe('JavaScript code - for CRUD apps use CrudApp framework, for extraction use domBridge API'),
+  ui: z.string().describe('HTML template for displaying results (can be empty for CrudApp which renders itself)'),
 });
+
+// Keywords that indicate a CRUD/tracking app vs extraction app
+const CRUD_KEYWORDS = ['track', 'tracker', 'manage', 'log', 'list of', 'save my', 'keep record', 'organize'];
+const EXTRACTION_KEYWORDS = ['from this page', 'extract', 'scrape', 'get from', 'parse', 'find on page', 'collect from'];
+
+function detectAppType(request: string): 'crud' | 'extraction' | 'unknown' {
+  const lower = request.toLowerCase();
+  const hasCrudKeyword = CRUD_KEYWORDS.some(kw => lower.includes(kw));
+  const hasExtractionKeyword = EXTRACTION_KEYWORDS.some(kw => lower.includes(kw));
+
+  if (hasCrudKeyword && !hasExtractionKeyword) return 'crud';
+  if (hasExtractionKeyword && !hasCrudKeyword) return 'extraction';
+  // If both or neither, check for page-related words
+  if (lower.includes('page') || lower.includes('website') || lower.includes('site')) return 'extraction';
+  return 'crud'; // Default to CRUD for ambiguous requests
+}
 
 export type GeneratedApp = z.infer<typeof AppSchema>;
 
@@ -66,8 +82,17 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
   } = options;
 
   const steps: StepInfo[] = [];
+  const appType = detectAppType(userRequest);
+
+  console.log(`[AppGeneratorAgent] Detected app type: ${appType} for request: "${userRequest}"`);
 
   try {
+    // For CRUD apps, skip page analysis and generate directly
+    if (appType === 'crud') {
+      return await generateCrudApp({ userRequest, model, onProgress, steps });
+    }
+
+    // For extraction apps, use the full selector-testing workflow
     onProgress?.({ type: 'analyzing', message: 'Analyzing page structure...' });
 
     const result = await generateText({
@@ -153,6 +178,116 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
     };
 
   } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+    return {
+      success: false,
+      error: errorMsg,
+      steps,
+    };
+  }
+}
+
+/**
+ * Generate a CRUD app directly without selector testing
+ */
+async function generateCrudApp(options: {
+  userRequest: string;
+  model: LanguageModel;
+  onProgress?: (step: ProgressStep) => void;
+  steps: StepInfo[];
+}): Promise<GenerateAppResult> {
+  const { userRequest, model, onProgress, steps } = options;
+
+  onProgress?.({ type: 'analyzing', message: 'Designing data structure...' });
+
+  const crudPrompt = `You MUST call the finalizeApp tool to create a CRUD app.
+
+User wants: "${userRequest}"
+
+The CrudApp framework provides: sortable tables, forms, IndexedDB storage.
+
+Call finalizeApp with these exact parameters:
+- name: "Job Application Tracker" (or similar)
+- description: Brief description
+- script: CrudApp code (example below)
+- ui: "" (empty string - CrudApp renders itself)
+
+SCRIPT TEMPLATE - customize the schema for the user's request:
+const app = new CrudApp({
+  name: 'Job Application Tracker',
+  schema: {
+    company: { type: 'text', required: true, placeholder: 'Company name' },
+    position: { type: 'text', required: true, placeholder: 'Job title' },
+    status: { type: 'select', options: ['Applied', 'Phone Screen', 'Interview', 'Offer', 'Rejected'], defaultValue: 'Applied' },
+    dateApplied: { type: 'date', defaultValue: 'today' },
+    salary: { type: 'text', placeholder: 'Salary range' },
+    url: { type: 'url', label: 'Job Posting URL' },
+    notes: { type: 'textarea', placeholder: 'Notes...' }
+  },
+  columns: ['company', 'position', 'status', 'dateApplied'],
+  sortable: true,
+  searchable: true,
+  defaultSort: { field: 'dateApplied', direction: 'desc' }
+});
+app._init(storage, ui);  // Initialize with bridge APIs (required!)
+app.render();
+
+Field types: text, textarea, number, date, select (needs options array), checkbox, url, email
+
+NOW CALL finalizeApp with appropriate values for: "${userRequest}"`;
+
+  try {
+    console.log('[generateCrudApp] Starting CRUD app generation...');
+
+    const result = await generateText({
+      model,
+      prompt: crudPrompt,
+      tools: {
+        finalizeApp: tool({
+          description: 'Create the CRUD app. You MUST call this tool.',
+          inputSchema: AppSchema,
+          execute: async (app) => {
+            console.log('[generateCrudApp] finalizeApp called with:', app.name);
+            onProgress?.({ type: 'creating', message: `Creating app: ${app.name}` });
+            steps.push({ tool: 'finalizeApp', input: app, output: 'success' });
+            return { success: true, app };
+          },
+        }),
+      },
+      toolChoice: 'required', // Force the model to use a tool
+      maxSteps: 3,
+    });
+
+    console.log('[generateCrudApp] Result steps:', result.steps.length);
+
+    // Find the finalized app - check both 'args' and 'input' for compatibility
+    const finalizeCall = result.steps
+      .flatMap(step => step.toolCalls || [])
+      .find(call => call.toolName === 'finalizeApp');
+
+    console.log('[generateCrudApp] finalizeCall:', finalizeCall ? 'found' : 'not found');
+
+    if (finalizeCall) {
+      // AI SDK may use 'args' or 'input' depending on version
+      const appData = (finalizeCall as any).args || (finalizeCall as any).input;
+      if (appData) {
+        console.log('[generateCrudApp] App data found:', appData.name);
+        return {
+          success: true,
+          app: appData as GeneratedApp,
+          steps,
+        };
+      }
+    }
+
+    console.log('[generateCrudApp] No finalized app found in steps');
+    return {
+      success: false,
+      error: 'Failed to generate CRUD app configuration.',
+      steps,
+    };
+  } catch (error) {
+    console.error('[generateCrudApp] Error:', error);
     const errorMsg = error instanceof Error ? error.message : 'Unknown error';
     return {
       success: false,

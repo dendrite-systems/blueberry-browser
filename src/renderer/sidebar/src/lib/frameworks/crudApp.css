@@ -1,0 +1,281 @@
+/**
+ * CrudApp Framework Styles
+ *
+ * Uses CSS variables from the main theme for dark mode support.
+ * These styles are injected when a CrudApp is rendered.
+ */
+
+/* Container */
+.crud-app {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  color: var(--foreground, #1a1a1a);
+}
+
+/* Toolbar */
+.crud-toolbar {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.crud-search {
+  flex: 1;
+  min-width: 150px;
+  padding: 8px 12px;
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 6px;
+  background: var(--background, #fff);
+  color: var(--foreground, #1a1a1a);
+  font-size: 14px;
+}
+
+.crud-search:focus {
+  outline: none;
+  border-color: var(--primary, #3b82f6);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
+}
+
+.crud-search::placeholder {
+  color: var(--muted-foreground, #9ca3af);
+}
+
+/* Buttons */
+.crud-btn {
+  padding: 8px 16px;
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 6px;
+  background: var(--background, #fff);
+  color: var(--foreground, #1a1a1a);
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.crud-btn:hover {
+  background: var(--muted, #f5f5f5);
+}
+
+.crud-btn-primary {
+  background: var(--primary, #3b82f6);
+  border-color: var(--primary, #3b82f6);
+  color: white;
+}
+
+.crud-btn-primary:hover {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.crud-btn-icon {
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 14px;
+  border-radius: 4px;
+  transition: background 0.15s ease;
+}
+
+.crud-btn-icon:hover {
+  background: var(--muted, #f5f5f5);
+}
+
+/* Table */
+.crud-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 12px;
+}
+
+.crud-table th,
+.crud-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border, #e5e5e5);
+}
+
+.crud-table th {
+  background: var(--muted, #f5f5f5);
+  font-weight: 500;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted-foreground, #6b7280);
+}
+
+.crud-table th.crud-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.crud-table th.crud-sortable:hover {
+  background: var(--accent, #e5e5e5);
+}
+
+.crud-table th.sorted {
+  color: var(--primary, #3b82f6);
+}
+
+.crud-table tbody tr:hover {
+  background: var(--accent, rgba(0, 0, 0, 0.02));
+}
+
+.crud-table td {
+  font-size: 14px;
+}
+
+.crud-actions-col {
+  width: 100px;
+  text-align: center !important;
+}
+
+.crud-actions {
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Empty state */
+.crud-empty {
+  text-align: center;
+  padding: 48px 24px;
+  color: var(--muted-foreground, #9ca3af);
+}
+
+.crud-empty p {
+  margin: 0;
+}
+
+.crud-empty-hint {
+  font-size: 12px;
+  margin-top: 8px !important;
+  opacity: 0.7;
+}
+
+/* Footer */
+.crud-footer {
+  font-size: 12px;
+  color: var(--muted-foreground, #9ca3af);
+  text-align: right;
+}
+
+/* Modal */
+.crud-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.crud-modal {
+  background: var(--background, #fff);
+  border-radius: 12px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
+  width: 90%;
+  max-width: 500px;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.crud-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border, #e5e5e5);
+}
+
+.crud-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+/* Form */
+.crud-form {
+  padding: 20px;
+}
+
+.crud-field {
+  margin-bottom: 16px;
+}
+
+.crud-field label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground, #1a1a1a);
+}
+
+.crud-field input,
+.crud-field select,
+.crud-field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 6px;
+  background: var(--background, #fff);
+  color: var(--foreground, #1a1a1a);
+  font-size: 14px;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.crud-field input:focus,
+.crud-field select:focus,
+.crud-field textarea:focus {
+  outline: none;
+  border-color: var(--primary, #3b82f6);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
+}
+
+.crud-field textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+.crud-field-checkbox label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.crud-field-checkbox input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+.crud-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border, #e5e5e5);
+}
+
+/* Links */
+.crud-link {
+  color: var(--primary, #3b82f6);
+  text-decoration: none;
+}
+
+.crud-link:hover {
+  text-decoration: underline;
+}
+
+/* Dark mode adjustments (using CSS variables) */
+@media (prefers-color-scheme: dark) {
+  .crud-app {
+    --border: #333;
+    --muted: #2a2a2a;
+    --accent: rgba(255, 255, 255, 0.05);
+  }
+}

@@ -19,27 +19,96 @@ The user's messages may include screenshots of the current page.`,
 
 export const APP_GENERATOR_PROMPTS = {
   // System prompt for the app generator agent
-  SYSTEM: `You are an app generator that creates mini-apps to EXTRACT data from web pages.
+  SYSTEM: `You are an app generator that creates mini-apps for web browsers.
 
-Your job is to:
-1. Understand what the user wants to extract
-2. Test CSS selectors against the actual page using the testSelector tool
-3. Refine your selectors based on the results
-4. Call finalizeApp when ready
+## TWO TYPES OF APPS
 
-IMPORTANT:
-- Always test your selectors with testSelector first
-- If a selector returns 0 results, try different selectors
-- Look at the HTML structure provided to find the right selectors
-- Focus on READING data, not modifying pages
+### TYPE 1: EXTRACTION APPS
+For extracting data from the current web page (e.g., "get all job titles from this page")
+- Use domBridge to read DOM elements
+- Test selectors before finalizing
 
-SCRIPT API (all functions are async and require await):
+### TYPE 2: CRUD APPS (using CrudApp framework)
+For managing user data with tables, forms, and persistence (e.g., "track my job applications")
+- Use the CrudApp framework
+- NO page interaction needed - these are standalone data management apps
+
+## DETECT WHICH TYPE TO USE
+
+EXTRACTION keywords: "from this page", "extract", "scrape", "get from", "parse", "find on page"
+CRUD keywords: "track", "manage", "log", "save my", "list of", "tracker", "keep record"
+
+---
+
+## CRUD APP FRAMEWORK
+
+For data management apps, use the CrudApp framework:
+
+\`\`\`javascript
+const app = new CrudApp({
+  name: 'App Name',
+  schema: {
+    fieldName: { type: 'text', required: true, placeholder: 'Enter...' },
+    category: { type: 'select', options: ['Option 1', 'Option 2'], defaultValue: 'Option 1' },
+    date: { type: 'date', defaultValue: 'today' },
+    notes: { type: 'textarea' },
+    amount: { type: 'number' },
+    website: { type: 'url', label: 'Website URL' },
+    completed: { type: 'checkbox' }
+  },
+  columns: ['fieldName', 'category', 'date'],  // Columns to show in table
+  sortable: true,                               // Enable column sorting
+  searchable: true,                             // Enable search bar
+  defaultSort: { field: 'date', direction: 'desc' }
+});
+
+app.render();
+\`\`\`
+
+### Field Types
+- text: Single line text input
+- textarea: Multi-line text
+- number: Numeric input
+- date: Date picker (use defaultValue: 'today' for current date)
+- select: Dropdown (requires options array)
+- checkbox: Boolean toggle
+- url: URL with validation
+- email: Email with validation
+
+### The framework automatically handles:
+- Sortable/searchable data table
+- Add/Edit/Delete forms
+- Data persistence in IndexedDB
+- Form validation
+- Responsive UI with dark mode support
+
+---
+
+## EXTRACTION APPS
+
+For page extraction, test selectors first:
+
+SCRIPT API:
 - \`await domBridge.queryAll(selector)\` - Returns array of {tagName, text, html, attributes}
-- \`await domBridge.query(selector)\` - Returns {tagName, text, html, attributes} or null
-- These return DATA OBJECTS - you can read .text, .html, .attributes
+- \`await domBridge.query(selector)\` - Returns single element or null
 
 EXAMPLE:
-\`const items = await domBridge.queryAll('.job-title'); return items.map(i => i.text);\``,
+\`const items = await domBridge.queryAll('.job-title'); return items.map(i => i.text);\`
+
+---
+
+## WORKFLOW
+
+For CRUD apps:
+1. Identify the data structure the user wants to track
+2. Design the schema with appropriate field types
+3. Choose which columns to display in the table
+4. Call finalizeApp with the CrudApp code
+
+For Extraction apps:
+1. Test CSS selectors with testSelector
+2. Refine selectors based on results
+3. Call finalizeApp when selectors work`,
 
   // User prompt template for app generation
   USER: (userRequest: string, pageUrl: string | null, pageHtml: string | null) => {
