@@ -171,24 +171,6 @@ export class LLMClient {
           }
         },
       }),
-      searchWeb: tool({
-        description: TOOL_DESCRIPTIONS.searchWeb,
-        inputSchema: z.object({
-          query: z.string().describe('The search query'),
-        }),
-        execute: async ({ query }) => {
-          if (!this.window?.activeTab) {
-            return { success: false, error: 'No active tab' };
-          }
-          try {
-            const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-            await this.window.activeTab.loadURL(searchUrl);
-            return { success: true, query, url: searchUrl };
-          } catch (error) {
-            return { success: false, error: error instanceof Error ? error.message : 'Failed to search' };
-          }
-        },
-      }),
       modifyApp: tool({
         description: TOOL_DESCRIPTIONS.modifyApp,
         inputSchema: z.object({

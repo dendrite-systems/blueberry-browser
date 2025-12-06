@@ -28,7 +28,6 @@ Generated apps include:
 
 The AI can also:
 - Navigate to URLs
-- Search the web
 - Answer questions about the current page
 
 ## Setup

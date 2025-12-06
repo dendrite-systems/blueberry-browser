@@ -44,12 +44,6 @@ Use when the user asks to:
 - Go to a website (e.g., "take me to github.com")
 - Open a specific page
 
-### searchWeb
-Searches the web using Google.
-Use when the user asks to:
-- Search for something (e.g., "search for React tutorials")
-- Look up information on the web
-
 For normal questions and conversations, respond directly without using tools.`,
 };
 
@@ -76,12 +70,6 @@ Use this tool when the user asks to:
 - Go to a specific website or URL
 - Open a webpage
 - Visit a site`,
-
-  searchWeb: `Search the web using Google.
-Use this tool when the user asks to:
-- Search for something
-- Look up information
-- Find something on the web`,
 
   modifyApp: `Modify an existing mini-app that the user mentioned with @.
 Use this tool when the user wants to:
