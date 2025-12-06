@@ -139,6 +139,13 @@ export class LLMClient {
     }
   }
 
+  // Streaming context - set before streaming starts
+  private streamContext: {
+    request: ChatRequest;
+    messageIndex: number;
+    handled: boolean;
+  } | null = null;
+
   /**
    * Get the tools available for the LLM
    */
@@ -150,7 +157,22 @@ export class LLMClient {
           userRequest: z.string().describe('Description of what the user wants the app to do'),
         }),
         execute: async ({ userRequest }) => {
-          return { userRequest, triggered: true };
+          if (!this.streamContext) return { error: 'No stream context' };
+
+          const { request, messageIndex } = this.streamContext;
+          const finalRequest = userRequest || request.message;
+
+          // Clear current message and start app generation
+          this.messages.splice(messageIndex, 1);
+          this.sendMessagesToRenderer();
+
+          await this.handleAppGeneration({
+            message: finalRequest,
+            messageId: request.messageId,
+          });
+
+          this.streamContext.handled = true;
+          return { success: true };
         },
       }),
       navigateTo: tool({
@@ -181,78 +203,32 @@ export class LLMClient {
           styles: z.string().optional().describe('Optional updated CSS styles for the app'),
         }),
         execute: async ({ appId, name, description, script, styles }) => {
-          return { appId, name, description, script, styles, isModification: true };
+          if (!this.streamContext) return { error: 'No stream context' };
+
+          const { request, messageIndex } = this.streamContext;
+          const realAppId = this.resolveAppId(appId, request.mentionedApps);
+
+          const modifiedApp: GeneratedApp = {
+            id: realAppId,
+            name,
+            description: description || '',
+            script,
+            styles,
+            permissions: { domRead: true, domWrite: true, storage: true },
+          };
+
+          const appBlock = this.formatAppBlock(modifiedApp);
+          const responseContent = `I've updated the app. Here's the modified version:\n\n${appBlock}`;
+
+          this.messages[messageIndex] = { role: "assistant", content: responseContent };
+          this.sendMessagesToRenderer();
+          this.sendStreamChunk(request.messageId, { content: responseContent, isComplete: true });
+
+          this.streamContext.handled = true;
+          return { success: true };
         },
       }),
     };
-  }
-
-  /**
-   * Handle createMiniApp tool call
-   */
-  private async handleCreateMiniAppToolCall(
-    part: unknown,
-    request: ChatRequest,
-    messageIndex: number
-  ): Promise<void> {
-    console.log('[LLMClient] createMiniApp tool called');
-    const toolInput = (part as any).args as { userRequest: string } | undefined;
-    const userRequest = toolInput?.userRequest || request.message;
-
-    // Clear current message and start app generation
-    this.messages.splice(messageIndex, 1);
-    this.sendMessagesToRenderer();
-
-    await this.handleAppGeneration({
-      message: userRequest,
-      messageId: request.messageId,
-    });
-  }
-
-  /**
-   * Handle modifyApp tool call
-   * Returns true if handled successfully, false if should continue processing
-   */
-  private handleModifyAppToolCall(
-    part: unknown,
-    request: ChatRequest,
-    messageIndex: number
-  ): boolean {
-    console.log('[LLMClient] modifyApp tool called');
-
-    const partAny = part as any;
-    const toolInput = (partAny.args || partAny.toolCall?.args || partAny.input) as {
-      appId: string;
-      name: string;
-      description: string;
-      script: string;
-      styles?: string;
-    } | undefined;
-
-    if (!toolInput?.appId || !toolInput?.name || !toolInput?.script) {
-      console.error('[LLMClient] modifyApp called with invalid args:', toolInput);
-      return false;
-    }
-
-    // Resolve app ID from mentioned apps
-    const realAppId = this.resolveAppId(toolInput.appId, request.mentionedApps);
-
-    const modifiedApp: GeneratedApp = {
-      id: realAppId,
-      name: toolInput.name,
-      description: toolInput.description || '',
-      script: toolInput.script,
-      styles: toolInput.styles,
-      permissions: { domRead: true, domWrite: true, storage: true },
-    };
-
-    const appBlock = this.formatAppBlock(modifiedApp);
-    const responseContent = `I've updated the app. Here's the modified version:\n\n${appBlock}`;
-
-    this.messages[messageIndex] = { role: "assistant", content: responseContent };
-    this.sendMessagesToRenderer();
-    this.sendStreamChunk(request.messageId, { content: responseContent, isComplete: true });
-    return true;
   }
 
   /**
@@ -284,42 +260,50 @@ export class LLMClient {
       throw new Error("Model not initialized");
     }
 
-    const result = await streamText({
-      model: this.model,
-      messages,
-      temperature: DEFAULT_TEMPERATURE,
-      maxRetries: 3,
-      maxSteps: 3,
-      tools: this.getTools(),
-    });
-
-    let accumulatedText = "";
     const messageIndex = this.messages.length;
     this.messages.push({ role: "assistant", content: "" });
 
-    for await (const part of result.fullStream) {
-      if (part.type === 'text-delta') {
-        const delta = (part as any).text ?? '';
-        if (delta) {
-          accumulatedText += delta;
-          this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
-          this.sendMessagesToRenderer();
-          this.sendStreamChunk(request.messageId, { content: delta, isComplete: false });
-        }
-      } else if (part.type === 'tool-call' && part.toolName === 'createMiniApp') {
-        await this.handleCreateMiniAppToolCall(part, request, messageIndex);
-        return;
-      } else if (part.type === 'tool-call' && part.toolName === 'modifyApp') {
-        if (this.handleModifyAppToolCall(part, request, messageIndex)) {
+    // Set context for tool execute functions
+    this.streamContext = { request, messageIndex, handled: false };
+
+    try {
+      const result = await streamText({
+        model: this.model,
+        messages,
+        temperature: DEFAULT_TEMPERATURE,
+        maxRetries: 3,
+        maxSteps: 3,
+        tools: this.getTools(),
+      });
+
+      let accumulatedText = "";
+
+      for await (const part of result.fullStream) {
+        // Check if a tool already handled the response
+        if (this.streamContext.handled) {
           return;
         }
-      }
-    }
 
-    // Stream completed without tool call
-    this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
-    this.sendMessagesToRenderer();
-    this.sendStreamChunk(request.messageId, { content: accumulatedText, isComplete: true });
+        if (part.type === 'text-delta') {
+          const delta = (part as any).text ?? '';
+          if (delta) {
+            accumulatedText += delta;
+            this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
+            this.sendMessagesToRenderer();
+            this.sendStreamChunk(request.messageId, { content: delta, isComplete: false });
+          }
+        }
+      }
+
+      // Stream completed - finalize if not handled by tool
+      if (!this.streamContext.handled) {
+        this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
+        this.sendMessagesToRenderer();
+        this.sendStreamChunk(request.messageId, { content: accumulatedText, isComplete: true });
+      }
+    } finally {
+      this.streamContext = null;
+    }
   }
 
   /**
