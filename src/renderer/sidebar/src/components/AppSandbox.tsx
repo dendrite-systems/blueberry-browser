@@ -201,7 +201,7 @@ export const AppSandbox: React.FC<AppSandboxProps> = ({
     <iframe
       ref={iframeRef}
       srcDoc={srcdoc}
-      sandbox="allow-scripts allow-same-origin"
+      sandbox="allow-scripts allow-same-origin allow-modals"
       className="w-full h-full border-0"
       title={app.name}
       onLoad={handleIframeLoad}

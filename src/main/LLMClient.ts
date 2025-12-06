@@ -369,24 +369,9 @@ IMPORTANT for scripts:
    * Handle app generation using the agent with tool calling
    */
   private async handleAppGeneration(request: ChatRequest): Promise<void> {
-    if (!this.model || !this.window) {
-      this.sendErrorMessage(request.messageId, "Cannot generate app: window not available");
+    if (!this.model) {
+      this.sendErrorMessage(request.messageId, "Cannot generate app: model not available");
       return;
-    }
-
-    const activeTab = this.window.activeTab;
-    if (!activeTab) {
-      this.sendErrorMessage(request.messageId, "Cannot generate app: no active tab");
-      return;
-    }
-
-    // Get page context
-    let pageUrl: string | null = activeTab.url;
-    let pageHtml: string | null = null;
-    try {
-      pageHtml = await activeTab.getTabHtml();
-    } catch (error) {
-      console.error("Failed to get page HTML:", error);
     }
 
     // Track progress steps for display
@@ -407,11 +392,7 @@ IMPORTANT for scripts:
       // Use the agent to generate the app
       const result = await generateApp({
         userRequest: request.message,
-        pageUrl,
-        pageHtml,
-        tab: activeTab,
         model: this.model,
-        maxSteps: 10,
         onProgress: (step) => {
           progressSteps.push(step);
           // Update the message with progress steps
