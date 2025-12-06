@@ -177,6 +177,9 @@ export class Window {
     // Update the window title to match the tab title
     this._baseWindow.setTitle(tab.title || "Blueberry Browser");
 
+    // Notify sidebar of the new active tab's URL for app matching
+    this._sideBar.sendNavigationEvent(tab.url, tabId);
+
     return true;
   }
 

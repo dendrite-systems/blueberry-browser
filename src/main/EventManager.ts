@@ -293,6 +293,49 @@ export class EventManager {
       if (!tab) return null;
       return await tab.runJs(code);
     });
+
+    // Remove elements matching selector
+    ipcMain.handle("dom-remove", async (_, selector: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return 0;
+      return await tab.runJs(`
+        (() => {
+          const els = [...document.querySelectorAll(${JSON.stringify(selector)})];
+          els.forEach(el => el.remove());
+          return els.length;
+        })()
+      `);
+    });
+
+    // Hide elements matching selector (reversible)
+    ipcMain.handle("dom-hide", async (_, selector: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return 0;
+      return await tab.runJs(`
+        (() => {
+          const els = [...document.querySelectorAll(${JSON.stringify(selector)})];
+          els.forEach(el => el.style.display = 'none');
+          return els.length;
+        })()
+      `);
+    });
+
+    // Navigate to URL from sidebar
+    ipcMain.handle("sidebar-navigate", async (_, url: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return false;
+      await tab.loadURL(url);
+      return true;
+    });
+
+    // Search using default search engine (Google)
+    ipcMain.handle("sidebar-search", async (_, query: string) => {
+      const tab = this.mainWindow.activeTab;
+      if (!tab) return false;
+      const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+      await tab.loadURL(searchUrl);
+      return true;
+    });
   }
 
   private handleDarkModeEvents(): void {

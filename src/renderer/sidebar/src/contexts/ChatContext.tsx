@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import type { MiniApp } from '../lib/types'
 
 interface Message {
     id: string
@@ -8,12 +9,21 @@ interface Message {
     isStreaming?: boolean
 }
 
+// Simplified app info to send to main process
+interface MentionedAppInfo {
+    id: string
+    name: string
+    script: string
+    ui: string
+    styles?: string
+}
+
 interface ChatContextType {
     messages: Message[]
     isLoading: boolean
 
     // Chat actions
-    sendMessage: (content: string) => Promise<void>
+    sendMessage: (content: string, mentionedApps?: MiniApp[]) => Promise<void>
     clearChat: () => void
 
     // Page content access
@@ -61,16 +71,26 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loadMessages()
     }, [])
 
-    const sendMessage = useCallback(async (content: string) => {
+    const sendMessage = useCallback(async (content: string, mentionedApps?: MiniApp[]) => {
         setIsLoading(true)
 
         try {
             const messageId = Date.now().toString()
 
+            // Extract relevant app info to pass to main process
+            const mentionedAppInfo: MentionedAppInfo[] | undefined = mentionedApps?.map(app => ({
+                id: app.id,
+                name: app.name,
+                script: app.script,
+                ui: app.ui,
+                styles: app.styles,
+            }))
+
             // Send message to main process (which will handle context)
             await window.sidebarAPI.sendChatMessage({
                 message: content,
-                messageId: messageId
+                messageId: messageId,
+                mentionedApps: mentionedAppInfo,
             })
 
             // Messages will be updated via the chat-messages-updated event

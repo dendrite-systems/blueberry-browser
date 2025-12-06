@@ -108,6 +108,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [findMatchingApps, setActiveApp])
 
+  // Check for matching apps when apps list loads or current URL is known
+  // This handles the case where sidebar loads on a page that has matching apps
+  useEffect(() => {
+    if (!isLoading && apps.length > 0) {
+      window.sidebarAPI?.getCurrentUrl().then((url) => {
+        if (url) {
+          setCurrentUrl(url)
+          const matched = findMatchingApps(url)
+          setMatchedApps(matched)
+        }
+      })
+    }
+  }, [isLoading, apps.length, findMatchingApps])
+
   useEffect(() => {
     refreshApps()
   }, [refreshApps])

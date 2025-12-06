@@ -1,6 +1,7 @@
 import type { MiniApp } from './types'
 
 interface ParsedApp {
+  id?: string  // Optional - preserve existing ID for modifications
   name: string
   description: string
   script: string
@@ -19,8 +20,11 @@ export function parseAppFromMessage(content: string): MiniApp | null {
       return null
     }
 
+    // Use existing ID if present (for modifications), otherwise generate new
+    const id = parsed.id || `app-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+
     return {
-      id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id,
       name: parsed.name,
       description: parsed.description || '',
       createdAt: Date.now(),

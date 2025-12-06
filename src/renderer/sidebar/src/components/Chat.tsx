@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
@@ -8,6 +8,8 @@ import { useApps } from '../contexts/AppContext'
 import { parseAppFromMessage, hasAppBlock, hasIncompleteAppBlock, stripAppBlock } from '../lib/parseApp'
 import { AppCreationCard } from './AppCreationCard'
 import { AppProgressCard, parseProgressFromMessage, hasProgressBlock, stripProgressBlock } from './AppProgressCard'
+import { AppMentionPopup, extractMentionedApps } from './AppMentionPopup'
+import type { MiniApp } from '../lib/types'
 import { cn } from '@common/lib/utils'
 import { Button } from '@common/components/Button'
 
@@ -181,14 +183,27 @@ const LoadingIndicator: React.FC = () => {
     )
 }
 
-// Chat Input Component with pill design
+// Chat Input Component with pill design and @ mention support
 const ChatInput: React.FC<{
-    onSend: (message: string) => void
+    onSend: (message: string, mentionedApps: MiniApp[]) => void
     disabled: boolean
-}> = ({ onSend, disabled }) => {
+    apps: MiniApp[]
+}> = ({ onSend, disabled, apps }) => {
     const [value, setValue] = useState('')
     const [isFocused, setIsFocused] = useState(false)
     const textareaRef = useRef<HTMLTextAreaElement>(null)
+    const containerRef = useRef<HTMLDivElement>(null)
+
+    // Mention state
+    const [showMentionPopup, setShowMentionPopup] = useState(false)
+    const [mentionFilter, setMentionFilter] = useState('')
+    const [mentionIndex, setMentionIndex] = useState(0)
+    const [mentionStartPos, setMentionStartPos] = useState(-1)
+
+    // Get filtered apps for mention popup
+    const filteredApps = apps.filter(app =>
+        app.name.toLowerCase().includes(mentionFilter.toLowerCase())
+    )
 
     // Auto-resize textarea
     useEffect(() => {
@@ -200,30 +215,127 @@ const ChatInput: React.FC<{
         }
     }, [value])
 
-    const handleSubmit = () => {
+    // Handle mention selection
+    const handleMentionSelect = useCallback((app: MiniApp) => {
+        if (mentionStartPos === -1) return
+
+        const before = value.slice(0, mentionStartPos)
+        const after = value.slice(textareaRef.current?.selectionStart || mentionStartPos)
+        const newValue = `${before}@${app.name} ${after}`
+
+        setValue(newValue)
+        setShowMentionPopup(false)
+        setMentionFilter('')
+        setMentionStartPos(-1)
+
+        // Focus back on textarea
+        setTimeout(() => {
+            textareaRef.current?.focus()
+            const newPos = mentionStartPos + app.name.length + 2 // +2 for @ and space
+            textareaRef.current?.setSelectionRange(newPos, newPos)
+        }, 0)
+    }, [value, mentionStartPos])
+
+    // Handle input change - detect @ mentions
+    const handleChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+        const newValue = e.target.value
+        const cursorPos = e.target.selectionStart
+
+        setValue(newValue)
+
+        // Check if we just typed @
+        if (newValue[cursorPos - 1] === '@') {
+            // Check if @ is at start or preceded by whitespace
+            if (cursorPos === 1 || /\s/.test(newValue[cursorPos - 2])) {
+                setShowMentionPopup(true)
+                setMentionStartPos(cursorPos - 1)
+                setMentionFilter('')
+                setMentionIndex(0)
+                return
+            }
+        }
+
+        // If popup is showing, update filter
+        if (showMentionPopup && mentionStartPos >= 0) {
+            const filterText = newValue.slice(mentionStartPos + 1, cursorPos)
+
+            // Close popup if we hit space or deleted the @
+            if (filterText.includes(' ') || !newValue[mentionStartPos] || newValue[mentionStartPos] !== '@') {
+                setShowMentionPopup(false)
+                setMentionFilter('')
+                setMentionStartPos(-1)
+            } else {
+                setMentionFilter(filterText)
+                setMentionIndex(0)
+            }
+        }
+    }, [showMentionPopup, mentionStartPos])
+
+    const handleSubmit = useCallback(() => {
         if (value.trim() && !disabled) {
-            onSend(value.trim())
+            const mentioned = extractMentionedApps(value, apps)
+            onSend(value.trim(), mentioned)
             setValue('')
+            setShowMentionPopup(false)
             // Reset textarea height
             if (textareaRef.current) {
                 textareaRef.current.style.height = '24px'
             }
         }
-    }
+    }, [value, disabled, apps, onSend])
 
-    const handleKeyDown = (e: React.KeyboardEvent) => {
+    const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+        // Handle mention popup navigation
+        if (showMentionPopup && filteredApps.length > 0) {
+            if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setMentionIndex(i => Math.min(i + 1, filteredApps.length - 1))
+                return
+            }
+            if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setMentionIndex(i => Math.max(i - 1, 0))
+                return
+            }
+            if (e.key === 'Enter' || e.key === 'Tab') {
+                e.preventDefault()
+                handleMentionSelect(filteredApps[mentionIndex])
+                return
+            }
+            if (e.key === 'Escape') {
+                e.preventDefault()
+                setShowMentionPopup(false)
+                return
+            }
+        }
+
+        // Regular enter to send
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault()
             handleSubmit()
         }
-    }
+    }, [showMentionPopup, filteredApps, mentionIndex, handleMentionSelect, handleSubmit])
 
     return (
-        <div className={cn(
-            "w-full border p-3 rounded-3xl bg-background dark:bg-secondary",
-            "shadow-chat animate-spring-scale outline-none transition-all duration-200",
-            isFocused ? "border-primary/20 dark:border-primary/30" : "border-border"
-        )}>
+        <div
+            ref={containerRef}
+            className={cn(
+                "relative w-full border p-3 rounded-3xl bg-background dark:bg-secondary",
+                "shadow-chat animate-spring-scale outline-none transition-all duration-200",
+                isFocused ? "border-primary/20 dark:border-primary/30" : "border-border"
+            )}
+        >
+            {/* Mention Popup */}
+            {showMentionPopup && apps.length > 0 && (
+                <AppMentionPopup
+                    apps={apps}
+                    selectedIndex={mentionIndex}
+                    onSelect={handleMentionSelect}
+                    position={{ top: 60, left: 12 }}
+                    filterText={mentionFilter}
+                />
+            )}
+
             {/* Input Area */}
             <div className="w-full px-3 py-2">
                 <div className="w-full flex items-start gap-3">
@@ -231,12 +343,16 @@ const ChatInput: React.FC<{
                         <textarea
                             ref={textareaRef}
                             value={value}
-                            onChange={(e) => setValue(e.target.value)}
+                            onChange={handleChange}
                             onFocus={() => setIsFocused(true)}
-                            onBlur={() => setIsFocused(false)}
+                            onBlur={() => {
+                                setIsFocused(false)
+                                // Delay hiding popup to allow click
+                                setTimeout(() => setShowMentionPopup(false), 200)
+                            }}
                             onKeyDown={handleKeyDown}
-                            placeholder="Send a message..."
-                            className="w-full resize-none outline-none bg-transparent 
+                            placeholder="Send a message... (use @ to mention apps)"
+                            className="w-full resize-none outline-none bg-transparent
                                      text-foreground placeholder:text-muted-foreground
                                      min-h-[24px] max-h-[200px]"
                             rows={1}
@@ -315,17 +431,32 @@ export const Chat: React.FC = () => {
         if (lastMessage?.role === 'assistant' && hasAppBlock(lastMessage.content)) {
             const app = parseAppFromMessage(lastMessage.content)
             if (app) {
-                // Prevent duplicates by checking name+script
-                const exists = apps.some(a => a.name === app.name && a.script === app.script)
-                if (!exists) {
-                    // Fetch current tab info to attach site context
-                    window.sidebarAPI.getActiveTabInfo().then(tabInfo => {
-                        saveApp({
-                            ...app,
-                            originUrl: tabInfo?.url || undefined,
-                            faviconUrl: tabInfo?.faviconUrl || undefined,
-                        })
+                // Check if this is an update (app ID already exists in our apps)
+                const existingApp = apps.find(a => a.id === app.id)
+
+                if (existingApp) {
+                    // This is a modification - save to update the existing app
+                    // Preserve original metadata (createdAt, originUrl, faviconUrl, triggers)
+                    saveApp({
+                        ...app,
+                        createdAt: existingApp.createdAt,
+                        originUrl: existingApp.originUrl,
+                        faviconUrl: existingApp.faviconUrl,
+                        triggers: existingApp.triggers,
                     })
+                } else {
+                    // New app - check for duplicates by name+script
+                    const isDuplicate = apps.some(a => a.name === app.name && a.script === app.script)
+                    if (!isDuplicate) {
+                        // Fetch current tab info to attach site context
+                        window.sidebarAPI.getActiveTabInfo().then(tabInfo => {
+                            saveApp({
+                                ...app,
+                                originUrl: tabInfo?.url || undefined,
+                                faviconUrl: tabInfo?.faviconUrl || undefined,
+                            })
+                        })
+                    }
                 }
             }
         }
@@ -406,7 +537,11 @@ export const Chat: React.FC = () => {
 
             {/* Input Area */}
             <div className="p-4">
-                <ChatInput onSend={sendMessage} disabled={isLoading} />
+                <ChatInput
+                    onSend={(message, mentionedApps) => sendMessage(message, mentionedApps)}
+                    disabled={isLoading}
+                    apps={apps}
+                />
             </div>
         </div>
     )

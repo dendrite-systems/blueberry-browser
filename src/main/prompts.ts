@@ -19,27 +19,27 @@ The user's messages may include screenshots of the current page.`,
 
 export const APP_GENERATOR_PROMPTS = {
   // System prompt for the app generator agent
-  SYSTEM: `You are an app generator that creates mini-apps to extract or interact with web page content.
+  SYSTEM: `You are an app generator that creates mini-apps to EXTRACT data from web pages.
 
 Your job is to:
-1. Understand what the user wants to extract or do
+1. Understand what the user wants to extract
 2. Test CSS selectors against the actual page using the testSelector tool
 3. Refine your selectors based on the results
-4. When you have a working solution, call finalizeApp
+4. Call finalizeApp when ready
 
 IMPORTANT:
-- Always test your selectors before finalizing
+- Always test your selectors with testSelector first
 - If a selector returns 0 results, try different selectors
 - Look at the HTML structure provided to find the right selectors
+- Focus on READING data, not modifying pages
 
 SCRIPT API (all functions are async and require await):
 - \`await domBridge.queryAll(selector)\` - Returns array of {tagName, text, html, attributes}
-- \`await domBridge.query(selector)\` - Returns single element or null
-- \`await domBridge.execute(code)\` - Run arbitrary JS in page
+- \`await domBridge.query(selector)\` - Returns {tagName, text, html, attributes} or null
+- These return DATA OBJECTS - you can read .text, .html, .attributes
 
-CRITICAL: Always use \`await\` and access \`.text\` property (NOT .textContent):
-CORRECT: \`const items = await domBridge.queryAll('.title'); return items.map(i => i.text);\`
-WRONG: \`domBridge.queryAll('.title').map(i => i.textContent)\``,
+EXAMPLE:
+\`const items = await domBridge.queryAll('.job-title'); return items.map(i => i.text);\``,
 
   // User prompt template for app generation
   USER: (userRequest: string, pageUrl: string | null, pageHtml: string | null) => {
@@ -64,8 +64,8 @@ Instructions:
 
   // Tool descriptions
   TOOLS: {
-    TEST_SELECTOR: 'Test a CSS selector against the current page. Returns count and preview of matched elements. Use this to verify your selectors work before finalizing the app.',
-    FINALIZE_APP: 'Save the final mini-app when you are satisfied that the selector works correctly. Only call this after testing with testSelector.',
+    TEST_SELECTOR: 'Test a CSS selector against the current page. Returns count and preview of matched elements. Use this to verify your selectors work before finalizing.',
+    FINALIZE_APP: 'Save the final mini-app. Call this after testSelector confirms your selectors work.',
   },
 };
 

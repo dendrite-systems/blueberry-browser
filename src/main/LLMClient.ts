@@ -11,9 +11,18 @@ import { generateApp, type GeneratedApp, type ProgressStep } from "./AppGenerato
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
 
+interface MentionedAppInfo {
+  id: string;
+  name: string;
+  script: string;
+  ui: string;
+  styles?: string;
+}
+
 interface ChatRequest {
   message: string;
   messageId: string;
+  mentionedApps?: MentionedAppInfo[];
 }
 
 interface StreamChunk {
@@ -147,6 +156,7 @@ export class LLMClient {
         messages,
         temperature: DEFAULT_TEMPERATURE,
         maxRetries: 3,
+        maxSteps: 3, // Allow model to respond after tool use
         tools: {
           createMiniApp: tool({
             description: `Create a mini-app to extract data or interact with the current web page.
@@ -161,6 +171,76 @@ Use this tool when the user wants to:
             execute: async ({ userRequest }) => {
               // Return the user request - actual handling happens in stream processing
               return { userRequest, triggered: true };
+            },
+          }),
+          navigateTo: tool({
+            description: `Navigate the browser to a specific URL.
+Use this tool when the user asks to:
+- Go to a specific website or URL
+- Open a webpage
+- Visit a site`,
+            inputSchema: z.object({
+              url: z.string().describe('The URL to navigate to (must be a valid URL)'),
+            }),
+            execute: async ({ url }) => {
+              if (!this.window?.activeTab) {
+                return { success: false, error: 'No active tab' };
+              }
+              try {
+                // Ensure URL has protocol
+                const finalUrl = url.startsWith('http') ? url : `https://${url}`;
+                await this.window.activeTab.loadURL(finalUrl);
+                return { success: true, url: finalUrl };
+              } catch (error) {
+                return { success: false, error: error instanceof Error ? error.message : 'Failed to navigate' };
+              }
+            },
+          }),
+          searchWeb: tool({
+            description: `Search the web using Google.
+Use this tool when the user asks to:
+- Search for something
+- Look up information
+- Find something on the web`,
+            inputSchema: z.object({
+              query: z.string().describe('The search query'),
+            }),
+            execute: async ({ query }) => {
+              if (!this.window?.activeTab) {
+                return { success: false, error: 'No active tab' };
+              }
+              try {
+                const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+                await this.window.activeTab.loadURL(searchUrl);
+                return { success: true, query, url: searchUrl };
+              } catch (error) {
+                return { success: false, error: error instanceof Error ? error.message : 'Failed to search' };
+              }
+            },
+          }),
+          modifyApp: tool({
+            description: `Modify an existing mini-app that the user mentioned with @.
+Use this tool when the user wants to:
+- Update or fix an app they mentioned
+- Add new features to an existing app
+- Change how an app works
+The app's current code is provided in the system context.
+
+IMPORTANT for scripts:
+- domBridge.query/queryAll return DATA OBJECTS (not live DOM elements)
+- To MODIFY the page, use: await domBridge.execute(\`...JS code...\`)
+- Example: await domBridge.execute(\`document.querySelector('#el').style.color = 'red';\`)`,
+            inputSchema: z.object({
+              appId: z.string().describe('The ID of the app to modify (from the mentioned apps context)'),
+              name: z.string().describe('The app name (can be the same or updated)'),
+              description: z.string().describe('Updated description of what the app does'),
+              script: z.string().describe('The complete updated JavaScript code for the app'),
+              ui: z.string().describe('The complete updated HTML template for the app UI'),
+              styles: z.string().optional().describe('Optional updated CSS styles for the app'),
+            }),
+            execute: async ({ appId, name, description, script, ui, styles }) => {
+              // Return the modified app - it will be output as an app block
+              return { appId, name, description, script, ui, styles, isModification: true };
             },
           }),
         },
@@ -183,7 +263,7 @@ Use this tool when the user wants to:
           }
         } else if (part.type === 'tool-call' && part.toolName === 'createMiniApp') {
           // Tool was called - trigger app generation
-          const toolInput = part.input as { userRequest: string };
+          const toolInput = (part as any).args as { userRequest: string };
 
           // Clear current message and start app generation
           this.messages.splice(messageIndex, 1);
@@ -194,6 +274,40 @@ Use this tool when the user wants to:
             message: toolInput.userRequest,
             messageId: request.messageId,
           });
+          return;
+        } else if (part.type === 'tool-call' && part.toolName === 'modifyApp') {
+          // modifyApp tool was called - output the modified app as an app block
+          const toolInput = (part as any).args as {
+            appId: string;
+            name: string;
+            description: string;
+            script: string;
+            ui: string;
+            styles?: string;
+          };
+
+          // Create the modified app object (preserving the original ID)
+          const modifiedApp: GeneratedApp = {
+            id: toolInput.appId, // Keep the same ID so it updates the existing app
+            name: toolInput.name,
+            description: toolInput.description,
+            script: toolInput.script,
+            ui: toolInput.ui,
+            styles: toolInput.styles,
+            permissions: {
+              domRead: true,
+              domWrite: true,
+              storage: true,
+            },
+          };
+
+          // Format as app block and send
+          const appBlock = this.formatAppBlock(modifiedApp);
+          const responseContent = `I've updated the app. Here's the modified version:\n\n${appBlock}`;
+
+          this.messages[messageIndex] = { role: "assistant", content: responseContent };
+          this.sendMessagesToRenderer();
+          this.sendStreamChunk(request.messageId, { content: responseContent, isComplete: true });
           return;
         }
       }
@@ -328,7 +442,7 @@ ${JSON.stringify(app, null, 2)}
     this.webContents.send("chat-messages-updated", this.messages);
   }
 
-  private async prepareMessagesWithContext(_request: ChatRequest): Promise<CoreMessage[]> {
+  private async prepareMessagesWithContext(request: ChatRequest): Promise<CoreMessage[]> {
     // Get page context from active tab
     let pageUrl: string | null = null;
     let pageText: string | null = null;
@@ -351,17 +465,22 @@ ${JSON.stringify(app, null, 2)}
       }
     }
 
-    // Build system message
+    // Build system message with mentioned apps context
     const systemMessage: CoreMessage = {
       role: "system",
-      content: this.buildSystemPrompt(pageUrl, pageText, pageHtml),
+      content: this.buildSystemPrompt(pageUrl, pageText, pageHtml, request.mentionedApps),
     };
 
     // Include all messages in history (system + conversation)
     return [systemMessage, ...this.messages];
   }
 
-  private buildSystemPrompt(url: string | null, pageText: string | null, pageHtml: string | null): string {
+  private buildSystemPrompt(
+    url: string | null,
+    pageText: string | null,
+    pageHtml: string | null,
+    mentionedApps?: MentionedAppInfo[]
+  ): string {
     const parts: string[] = [
       "You are a helpful AI assistant integrated into a web browser.",
       "You can analyze and discuss web pages with the user.",
@@ -382,6 +501,21 @@ ${JSON.stringify(app, null, 2)}
       parts.push(`\nPage HTML structure (use this to write accurate CSS selectors):\n${truncatedHtml}`);
     }
 
+    // Include mentioned apps context
+    if (mentionedApps && mentionedApps.length > 0) {
+      parts.push("\n## Mentioned Apps (user is asking about these)");
+      for (const app of mentionedApps) {
+        parts.push(`\n### @${app.name} (id: ${app.id})`);
+        parts.push(`Script:\n\`\`\`javascript\n${app.script}\n\`\`\``);
+        parts.push(`UI:\n\`\`\`html\n${app.ui}\n\`\`\``);
+        if (app.styles) {
+          parts.push(`Styles:\n\`\`\`css\n${app.styles}\n\`\`\``);
+        }
+      }
+      parts.push("\nThe user has mentioned these apps with @. They may want to modify, improve, or ask questions about them.");
+      parts.push("If the user wants to modify an app, use the modifyApp tool with the app's id and the updated code.");
+    }
+
     parts.push(
       "\nPlease provide helpful, accurate, and contextual responses about the current webpage.",
       "If the user asks about specific content, refer to the page content and/or screenshot provided."
@@ -396,15 +530,37 @@ ${JSON.stringify(app, null, 2)}
     return `
 ## Available Tools
 
-You have access to a \`createMiniApp\` tool that creates interactive mini-apps to extract data or interact with the current web page.
+You have access to the following tools:
 
-Use this tool when the user asks to:
+### createMiniApp
+Creates interactive mini-apps to extract data or interact with the current web page.
+Use when the user asks to:
 - Extract specific data (titles, links, prices, products, etc.)
 - Collect or scrape information from the page
 - Create a reusable tool for the site
 - Build any feature that needs to read or interact with page content
 
-For normal questions and conversations, respond directly without using the tool.`;
+### modifyApp
+Modifies an existing mini-app that the user mentioned with @.
+Use when the user:
+- Mentions an app with @ and asks to change it
+- Wants to fix a bug in an existing app
+- Requests new features for an existing app
+The app's current code will be provided in the context when mentioned.
+
+### navigateTo
+Navigates the browser to a specific URL.
+Use when the user asks to:
+- Go to a website (e.g., "take me to github.com")
+- Open a specific page
+
+### searchWeb
+Searches the web using Google.
+Use when the user asks to:
+- Search for something (e.g., "search for React tutorials")
+- Look up information on the web
+
+For normal questions and conversations, respond directly without using tools.`;
   }
 
   private truncateText(text: string, maxLength: number): string {

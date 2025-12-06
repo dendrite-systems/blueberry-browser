@@ -137,10 +137,10 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
       .flatMap(step => step.toolCalls || [])
       .find(call => call.toolName === 'finalizeApp');
 
-    if (finalizeCall && 'input' in finalizeCall) {
+    if (finalizeCall && 'args' in finalizeCall) {
       return {
         success: true,
-        app: finalizeCall.input as GeneratedApp,
+        app: finalizeCall.args as GeneratedApp,
         steps,
       };
     }
