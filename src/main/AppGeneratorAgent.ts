@@ -8,14 +8,19 @@ import type { LanguageModel } from 'ai';
 import { z } from 'zod';
 import { CRUD_APP_PROMPT } from './prompts';
 
-// Schema for the finalized app
-const AppSchema = z.object({
-  name: z.string().describe('Short, descriptive name for the app'),
-  description: z.string().describe('Brief description of what the app does'),
-  script: z.string().describe('JavaScript code using the CrudApp framework'),
-});
-
-export type GeneratedApp = z.infer<typeof AppSchema>;
+/** App data returned by generation/modification */
+export interface GeneratedApp {
+  id?: string;
+  name: string;
+  description: string;
+  script: string;
+  styles?: string;
+  permissions?: {
+    domRead: boolean;
+    domWrite: boolean;
+    storage: boolean;
+  };
+}
 
 export interface ProgressStep {
   type: 'analyzing' | 'creating' | 'done' | 'error';
@@ -51,7 +56,11 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
       tools: {
         finalizeApp: tool({
           description: 'Create the CRUD app. You MUST call this tool.',
-          inputSchema: AppSchema,
+          inputSchema: z.object({
+            name: z.string().describe('Short, descriptive name for the app'),
+            description: z.string().describe('Brief description of what the app does'),
+            script: z.string().describe('JavaScript code using the CrudApp framework'),
+          }),
           execute: async (app) => {
             console.log('[AppGeneratorAgent] finalizeApp called with:', app.name);
             onProgress?.({ type: 'creating', message: `Creating app: ${app.name}` });
