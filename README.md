@@ -143,3 +143,12 @@ The framework converts JSON configs into fully interactive CRUD apps:
 2. **Single runtime** - `CrudAppRuntime.js` is the only source of truth (imported as raw string)
 3. **Iframe isolation** - Apps can't interfere with sidebar or each other
 4. **PostMessage bridge** - Controlled API surface for storage and DOM access
+
+### Future: Custom Protocol
+
+Currently uses `srcdoc` injection. Could upgrade to Electron custom protocol for better DevTools:
+
+```typescript
+// main: protocol.handle('mini-app', req => new Response(buildAppHtml(...)))
+// sidebar: <iframe src="mini-app://job-tracker" />
+```
