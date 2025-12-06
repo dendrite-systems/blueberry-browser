@@ -149,3 +149,15 @@ schema: {
 }
 
 NOW CALL finalizeApp with appropriate schema for: "${userRequest}"`;
+
+/**
+ * Vision extraction prompt
+ */
+export const VISION_EXTRACT_PROMPT = (pageUrl: string, schemaDescription: string) =>
+  `You are looking at a screenshot of a web page (URL: ${pageUrl}).
+
+Extract the following information from the page:
+${schemaDescription}
+
+Return ONLY a JSON object with the extracted values. If a field cannot be found, use null.
+Example: {"company": "Acme Inc", "position": "Software Engineer", "salary": null}`;

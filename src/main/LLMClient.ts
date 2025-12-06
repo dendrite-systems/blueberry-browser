@@ -1,5 +1,5 @@
 import { WebContents } from "electron";
-import { streamText, tool, type LanguageModel, type CoreMessage } from "ai";
+import { streamText, generateObject, tool, type LanguageModel, type CoreMessage } from "ai";
 import { z } from "zod";
 import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
@@ -7,7 +7,7 @@ import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
 import { generateApp, type GeneratedApp, type ProgressStep } from "./AppGeneratorAgent";
-import { SYSTEM_PROMPTS, TOOL_DESCRIPTIONS } from "./prompts";
+import { SYSTEM_PROMPTS, TOOL_DESCRIPTIONS, VISION_EXTRACT_PROMPT } from "./prompts";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -401,6 +401,87 @@ ${JSON.stringify(app, null, 2)}
 
   getMessages(): CoreMessage[] {
     return this.messages;
+  }
+
+  /**
+   * Get the underlying model for direct use (e.g., by AppGeneratorAgent)
+   */
+  getModel(): LanguageModel | null {
+    return this.model;
+  }
+
+  /**
+   * Extract structured data from an image using vision
+   */
+  async visionExtract(
+    imageDataUrl: string,
+    pageUrl: string,
+    schema: Record<string, { type: string; description?: string }>
+  ): Promise<{ success?: boolean; data?: Record<string, unknown>; error?: string }> {
+    if (!this.model) {
+      return { error: "LLM service not configured" };
+    }
+
+    try {
+      // Build Zod schema from user-provided schema definition
+      const zodSchema = this.buildZodSchema(schema);
+
+      const schemaDescription = Object.entries(schema)
+        .map(([key, val]) => `- ${key}: ${val.description || val.type}`)
+        .join("\n");
+
+      const result = await generateObject({
+        model: this.model,
+        schema: zodSchema,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image", image: imageDataUrl },
+              { type: "text", text: VISION_EXTRACT_PROMPT(pageUrl, schemaDescription) },
+            ],
+          },
+        ],
+      });
+
+      return { success: true, data: result.object as Record<string, unknown> };
+    } catch (error) {
+      console.error("[visionExtract] Error:", error);
+      return { error: error instanceof Error ? error.message : "Unknown error" };
+    }
+  }
+
+  /**
+   * Build a Zod schema from a simple schema definition
+   */
+  private buildZodSchema(schema: Record<string, { type: string; description?: string }>): z.ZodObject<Record<string, z.ZodTypeAny>> {
+    const shape: Record<string, z.ZodTypeAny> = {};
+
+    for (const [key, { type, description }] of Object.entries(schema)) {
+      let field: z.ZodTypeAny;
+
+      switch (type) {
+        case "number":
+          field = z.number().nullable();
+          break;
+        case "boolean":
+          field = z.boolean().nullable();
+          break;
+        case "array":
+          field = z.array(z.string()).nullable();
+          break;
+        default:
+          field = z.string().nullable();
+      }
+
+      if (description) {
+        field = field.describe(description);
+      }
+
+      shape[key] = field;
+    }
+
+    return z.object(shape);
   }
 
   private sendMessagesToRenderer(): void {

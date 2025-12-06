@@ -19,6 +19,7 @@
     "paths": {
       "@renderer/*": ["src/renderer/src/*"],
       "@common/*": ["src/renderer/common/*"]
-    }
+    },
+    "skipLibCheck": true
   }
 }

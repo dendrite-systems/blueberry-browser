@@ -1,7 +1,4 @@
 import { ipcMain, WebContents } from "electron";
-import { generateText } from "ai";
-import { openai } from "@ai-sdk/openai";
-import { anthropic } from "@ai-sdk/anthropic";
 import type { Window } from "./Window";
 
 export class EventManager {
@@ -300,46 +297,11 @@ export class EventManager {
       return await tab.runJs(code);
     });
 
-    // Remove elements matching selector
-    ipcMain.handle("dom-remove", async (_, selector: string) => {
-      const tab = this.mainWindow.activeTab;
-      if (!tab) return 0;
-      return await tab.runJs(`
-        (() => {
-          const els = [...document.querySelectorAll(${JSON.stringify(selector)})];
-          els.forEach(el => el.remove());
-          return els.length;
-        })()
-      `);
-    });
-
-    // Hide elements matching selector (reversible)
-    ipcMain.handle("dom-hide", async (_, selector: string) => {
-      const tab = this.mainWindow.activeTab;
-      if (!tab) return 0;
-      return await tab.runJs(`
-        (() => {
-          const els = [...document.querySelectorAll(${JSON.stringify(selector)})];
-          els.forEach(el => el.style.display = 'none');
-          return els.length;
-        })()
-      `);
-    });
-
     // Navigate to URL from sidebar
     ipcMain.handle("sidebar-navigate", async (_, url: string) => {
       const tab = this.mainWindow.activeTab;
       if (!tab) return false;
       await tab.loadURL(url);
-      return true;
-    });
-
-    // Search using default search engine (Google)
-    ipcMain.handle("sidebar-search", async (_, query: string) => {
-      const tab = this.mainWindow.activeTab;
-      if (!tab) return false;
-      const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-      await tab.loadURL(searchUrl);
       return true;
     });
   }
@@ -353,72 +315,15 @@ export class EventManager {
       }
 
       try {
-        // Take screenshot of current tab
         const image = await tab.screenshot();
         const imageDataUrl = image.toDataURL();
 
-        // Get page URL for context
-        const pageUrl = tab.url;
-
-        // Build extraction prompt
-        const schemaDescription = Object.entries(schema)
-          .map(([key, val]) => `- ${key}: ${val.description || val.type}`)
-          .join("\n");
-
-        const prompt = `You are looking at a screenshot of a web page (URL: ${pageUrl}).
-
-Extract the following information from the page:
-${schemaDescription}
-
-Return ONLY a JSON object with the extracted values. If a field cannot be found, use null.
-Example: {"company": "Acme Inc", "position": "Software Engineer", "salary": null}`;
-
-        // Determine which model to use based on provider
-        const provider = process.env.LLM_PROVIDER?.toLowerCase() || "openai";
-
-        let result;
-        if (provider === "anthropic") {
-          result = await generateText({
-            model: anthropic(process.env.LLM_MODEL || "claude-3-5-sonnet-20241022"),
-            messages: [
-              {
-                role: "user",
-                content: [
-                  { type: "image", image: imageDataUrl },
-                  { type: "text", text: prompt },
-                ],
-              },
-            ],
-          });
-        } else {
-          result = await generateText({
-            model: openai(process.env.LLM_MODEL || "gpt-4o-mini"),
-            messages: [
-              {
-                role: "user",
-                content: [
-                  { type: "image", image: imageDataUrl },
-                  { type: "text", text: prompt },
-                ],
-              },
-            ],
-          });
-        }
-
-        // Parse the response as JSON
-        const text = result.text.trim();
-        // Try to extract JSON from the response (handle markdown code blocks)
-        const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/) || [null, text];
-        const jsonStr = jsonMatch[1] || text;
-
-        try {
-          const extracted = JSON.parse(jsonStr);
-          return { success: true, data: extracted };
-        } catch {
-          // If parsing fails, return the raw text
-          console.error("[vision-extract] Failed to parse JSON:", jsonStr);
-          return { error: "Failed to parse LLM response as JSON", raw: text };
-        }
+        // Delegate to LLMClient
+        return await this.mainWindow.sidebar.client.visionExtract(
+          imageDataUrl,
+          tab.url,
+          schema
+        );
       } catch (error) {
         console.error("[vision-extract] Error:", error);
         return { error: error instanceof Error ? error.message : "Unknown error" };
@@ -431,7 +336,6 @@ Example: {"company": "Acme Inc", "position": "Software Engineer", "salary": null
       if (!tab) {
         return { error: "No active tab" };
       }
-      // TODO: Add full page screenshot support via CDP
       const image = await tab.screenshot();
       return { success: true, dataUrl: image.toDataURL() };
     });

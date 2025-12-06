@@ -76,17 +76,11 @@ const sidebarAPI = {
       electronAPI.ipcRenderer.invoke("dom-get-attribute", selector, attribute),
     execute: (code: string) =>
       electronAPI.ipcRenderer.invoke("dom-execute", code),
-    remove: (selector: string) =>
-      electronAPI.ipcRenderer.invoke("dom-remove", selector),
-    hide: (selector: string) =>
-      electronAPI.ipcRenderer.invoke("dom-hide", selector),
   },
 
   // Navigation - control browser from sidebar
   navigate: (url: string) =>
     electronAPI.ipcRenderer.invoke("sidebar-navigate", url),
-  search: (query: string) =>
-    electronAPI.ipcRenderer.invoke("sidebar-search", query),
 
   // Vision extraction - use LLM to extract structured data from page screenshot
   vision: {

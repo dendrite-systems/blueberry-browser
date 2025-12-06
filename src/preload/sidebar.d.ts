@@ -46,8 +46,6 @@ interface DOMBridge {
   fill: (selector: string, value: string) => Promise<boolean>;
   getAttribute: (selector: string, attribute: string) => Promise<string | null>;
   execute: <T = unknown>(code: string) => Promise<T>;
-  remove: (selector: string) => Promise<number>;
-  hide: (selector: string) => Promise<number>;
 }
 
 interface VisionExtractResult {
@@ -103,7 +101,6 @@ interface SidebarAPI {
 
   // Navigation - control browser from sidebar
   navigate: (url: string) => Promise<boolean>;
-  search: (query: string) => Promise<boolean>;
 
   // Debug utilities
   debugLog: (...args: unknown[]) => void;

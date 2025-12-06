@@ -68,8 +68,6 @@ export function getBridgeScript(): string {
     fill: (selector, value) => request('dom-fill', { selector, value }),
     getAttribute: (selector, attr) => request('dom-get-attribute', { selector, attribute: attr }),
     execute: (script) => request('dom-execute', { script }),
-    remove: (selector) => request('dom-remove', { selector }),
-    hide: (selector) => request('dom-hide', { selector }),
   };
 
   // Vision API - use LLM to extract data from page screenshots
@@ -115,8 +113,6 @@ export type IframeMessage =
   | { type: 'dom-fill'; id: string; selector: string; value: string }
   | { type: 'dom-get-attribute'; id: string; selector: string; attribute: string }
   | { type: 'dom-execute'; id: string; script: string }
-  | { type: 'dom-remove'; id: string; selector: string }
-  | { type: 'dom-hide'; id: string; selector: string }
   | { type: 'vision-extract'; id: string; schema: Record<string, { type: string; description?: string }> }
   | { type: 'vision-screenshot'; id: string };
 
