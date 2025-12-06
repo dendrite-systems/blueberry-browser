@@ -140,6 +140,158 @@ export class LLMClient {
   }
 
   /**
+   * Get the tools available for the LLM
+   */
+  private getTools() {
+    return {
+      createMiniApp: tool({
+        description: TOOL_DESCRIPTIONS.createMiniApp,
+        inputSchema: z.object({
+          userRequest: z.string().describe('Description of what the user wants the app to do'),
+        }),
+        execute: async ({ userRequest }) => {
+          return { userRequest, triggered: true };
+        },
+      }),
+      navigateTo: tool({
+        description: TOOL_DESCRIPTIONS.navigateTo,
+        inputSchema: z.object({
+          url: z.string().describe('The URL to navigate to (must be a valid URL)'),
+        }),
+        execute: async ({ url }) => {
+          if (!this.window?.activeTab) {
+            return { success: false, error: 'No active tab' };
+          }
+          try {
+            const finalUrl = url.startsWith('http') ? url : `https://${url}`;
+            await this.window.activeTab.loadURL(finalUrl);
+            return { success: true, url: finalUrl };
+          } catch (error) {
+            return { success: false, error: error instanceof Error ? error.message : 'Failed to navigate' };
+          }
+        },
+      }),
+      searchWeb: tool({
+        description: TOOL_DESCRIPTIONS.searchWeb,
+        inputSchema: z.object({
+          query: z.string().describe('The search query'),
+        }),
+        execute: async ({ query }) => {
+          if (!this.window?.activeTab) {
+            return { success: false, error: 'No active tab' };
+          }
+          try {
+            const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+            await this.window.activeTab.loadURL(searchUrl);
+            return { success: true, query, url: searchUrl };
+          } catch (error) {
+            return { success: false, error: error instanceof Error ? error.message : 'Failed to search' };
+          }
+        },
+      }),
+      modifyApp: tool({
+        description: TOOL_DESCRIPTIONS.modifyApp,
+        inputSchema: z.object({
+          appId: z.string().describe('The ID of the app to modify (from the mentioned apps context)'),
+          name: z.string().describe('The app name (can be the same or updated)'),
+          description: z.string().describe('Updated description of what the app does'),
+          script: z.string().describe('The complete updated JavaScript code for the app'),
+          styles: z.string().optional().describe('Optional updated CSS styles for the app'),
+        }),
+        execute: async ({ appId, name, description, script, styles }) => {
+          return { appId, name, description, script, styles, isModification: true };
+        },
+      }),
+    };
+  }
+
+  /**
+   * Handle createMiniApp tool call
+   */
+  private async handleCreateMiniAppToolCall(
+    part: unknown,
+    request: ChatRequest,
+    messageIndex: number
+  ): Promise<void> {
+    console.log('[LLMClient] createMiniApp tool called');
+    const toolInput = (part as any).args as { userRequest: string } | undefined;
+    const userRequest = toolInput?.userRequest || request.message;
+
+    // Clear current message and start app generation
+    this.messages.splice(messageIndex, 1);
+    this.sendMessagesToRenderer();
+
+    await this.handleAppGeneration({
+      message: userRequest,
+      messageId: request.messageId,
+    });
+  }
+
+  /**
+   * Handle modifyApp tool call
+   * Returns true if handled successfully, false if should continue processing
+   */
+  private handleModifyAppToolCall(
+    part: unknown,
+    request: ChatRequest,
+    messageIndex: number
+  ): boolean {
+    console.log('[LLMClient] modifyApp tool called');
+
+    const partAny = part as any;
+    const toolInput = (partAny.args || partAny.toolCall?.args || partAny.input) as {
+      appId: string;
+      name: string;
+      description: string;
+      script: string;
+      styles?: string;
+    } | undefined;
+
+    if (!toolInput?.appId || !toolInput?.name || !toolInput?.script) {
+      console.error('[LLMClient] modifyApp called with invalid args:', toolInput);
+      return false;
+    }
+
+    // Resolve app ID from mentioned apps
+    const realAppId = this.resolveAppId(toolInput.appId, request.mentionedApps);
+
+    const modifiedApp: GeneratedApp = {
+      id: realAppId,
+      name: toolInput.name,
+      description: toolInput.description || '',
+      script: toolInput.script,
+      styles: toolInput.styles,
+      permissions: { domRead: true, domWrite: true, storage: true },
+    };
+
+    const appBlock = this.formatAppBlock(modifiedApp);
+    const responseContent = `I've updated the app. Here's the modified version:\n\n${appBlock}`;
+
+    this.messages[messageIndex] = { role: "assistant", content: responseContent };
+    this.sendMessagesToRenderer();
+    this.sendStreamChunk(request.messageId, { content: responseContent, isComplete: true });
+    return true;
+  }
+
+  /**
+   * Resolve app ID from mentioned apps (LLM might use name instead of ID)
+   */
+  private resolveAppId(appIdOrName: string, mentionedApps?: MentionedAppInfo[]): string {
+    if (!mentionedApps?.length) return appIdOrName;
+
+    const matchedApp = mentionedApps.find(
+      app => app.id === appIdOrName || app.name === appIdOrName
+    );
+
+    if (matchedApp) {
+      console.log('[LLMClient] Resolved app ID:', appIdOrName, '->', matchedApp.id);
+      return matchedApp.id;
+    }
+
+    return appIdOrName;
+  }
+
+  /**
    * Stream response with tool calling capability
    */
   private async streamResponseWithTools(
@@ -150,186 +302,42 @@ export class LLMClient {
       throw new Error("Model not initialized");
     }
 
-    try {
-      const result = await streamText({
-        model: this.model,
-        messages,
-        temperature: DEFAULT_TEMPERATURE,
-        maxRetries: 3,
-        maxSteps: 3, // Allow model to respond after tool use
-        tools: {
-          createMiniApp: tool({
-            description: TOOL_DESCRIPTIONS.createMiniApp,
-            inputSchema: z.object({
-              userRequest: z.string().describe('Description of what the user wants the app to do'),
-            }),
-            execute: async ({ userRequest }) => {
-              // Return the user request - actual handling happens in stream processing
-              return { userRequest, triggered: true };
-            },
-          }),
-          navigateTo: tool({
-            description: TOOL_DESCRIPTIONS.navigateTo,
-            inputSchema: z.object({
-              url: z.string().describe('The URL to navigate to (must be a valid URL)'),
-            }),
-            execute: async ({ url }) => {
-              if (!this.window?.activeTab) {
-                return { success: false, error: 'No active tab' };
-              }
-              try {
-                // Ensure URL has protocol
-                const finalUrl = url.startsWith('http') ? url : `https://${url}`;
-                await this.window.activeTab.loadURL(finalUrl);
-                return { success: true, url: finalUrl };
-              } catch (error) {
-                return { success: false, error: error instanceof Error ? error.message : 'Failed to navigate' };
-              }
-            },
-          }),
-          searchWeb: tool({
-            description: TOOL_DESCRIPTIONS.searchWeb,
-            inputSchema: z.object({
-              query: z.string().describe('The search query'),
-            }),
-            execute: async ({ query }) => {
-              if (!this.window?.activeTab) {
-                return { success: false, error: 'No active tab' };
-              }
-              try {
-                const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-                await this.window.activeTab.loadURL(searchUrl);
-                return { success: true, query, url: searchUrl };
-              } catch (error) {
-                return { success: false, error: error instanceof Error ? error.message : 'Failed to search' };
-              }
-            },
-          }),
-          modifyApp: tool({
-            description: TOOL_DESCRIPTIONS.modifyApp,
-            inputSchema: z.object({
-              appId: z.string().describe('The ID of the app to modify (from the mentioned apps context)'),
-              name: z.string().describe('The app name (can be the same or updated)'),
-              description: z.string().describe('Updated description of what the app does'),
-              script: z.string().describe('The complete updated JavaScript code for the app'),
-              styles: z.string().optional().describe('Optional updated CSS styles for the app'),
-            }),
-            execute: async ({ appId, name, description, script, styles }) => {
-              // Return the modified app - it will be output as an app block
-              return { appId, name, description, script, styles, isModification: true };
-            },
-          }),
-        },
-      });
+    const result = await streamText({
+      model: this.model,
+      messages,
+      temperature: DEFAULT_TEMPERATURE,
+      maxRetries: 3,
+      maxSteps: 3,
+      tools: this.getTools(),
+    });
 
-      // Process the stream
-      let accumulatedText = "";
-      const messageIndex = this.messages.length;
-      this.messages.push({ role: "assistant", content: "" });
+    let accumulatedText = "";
+    const messageIndex = this.messages.length;
+    this.messages.push({ role: "assistant", content: "" });
 
-      for await (const part of result.fullStream) {
-        if (part.type === 'text-delta') {
-          // AI SDK v5 uses 'text' property, not 'textDelta'
-          const delta = (part as any).text ?? '';
-          if (delta) {
-            accumulatedText += delta;
-            this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
-            this.sendMessagesToRenderer();
-            this.sendStreamChunk(request.messageId, { content: delta, isComplete: false });
-          }
-        } else if (part.type === 'tool-call' && part.toolName === 'createMiniApp') {
-          // Tool was called - trigger app generation
-          console.log('[LLMClient] createMiniApp tool called, part:', JSON.stringify(part, null, 2));
-          const toolInput = (part as any).args as { userRequest: string } | undefined;
-
-          // Get the user request - use tool args or fallback to original message
-          const userRequest = toolInput?.userRequest || request.message;
-          console.log('[LLMClient] Using request:', userRequest);
-
-          // Clear current message and start app generation
-          this.messages.splice(messageIndex, 1);
+    for await (const part of result.fullStream) {
+      if (part.type === 'text-delta') {
+        const delta = (part as any).text ?? '';
+        if (delta) {
+          accumulatedText += delta;
+          this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
           this.sendMessagesToRenderer();
-
-          // Run app generation with the user's request
-          await this.handleAppGeneration({
-            message: userRequest,
-            messageId: request.messageId,
-          });
-          return;
-        } else if (part.type === 'tool-call' && part.toolName === 'modifyApp') {
-          // modifyApp tool was called - output the modified app as an app block
-          console.log('[LLMClient] modifyApp tool called, part:', JSON.stringify(part, null, 2));
-
-          // Try to get args from different possible locations (AI SDK version differences)
-          const partAny = part as any;
-          const toolInput = (partAny.args || partAny.toolCall?.args || partAny.input) as {
-            appId: string;
-            name: string;
-            description: string;
-            script: string;
-            styles?: string;
-          } | undefined;
-
-          // Validate tool input (ui can be empty for CrudApp-style apps)
-          if (!toolInput?.appId || !toolInput?.name || !toolInput?.script) {
-            console.error('[LLMClient] modifyApp called with invalid args:', toolInput);
-            console.error('[LLMClient] Available properties on part:', Object.keys(partAny));
-            continue;
-          }
-
-          // LLM might use app name instead of ID - look up the real ID from mentioned apps
-          let realAppId = toolInput.appId;
-          console.log('[LLMClient] Looking up app ID. mentionedApps:',
-            request.mentionedApps?.map(a => ({ id: a.id, name: a.name })));
-
-          if (request.mentionedApps && request.mentionedApps.length > 0) {
-            // Try to find the app by ID first, then by name
-            const matchedApp = request.mentionedApps.find(
-              app => app.id === toolInput.appId || app.name === toolInput.appId
-            );
-            if (matchedApp) {
-              realAppId = matchedApp.id;
-              console.log('[LLMClient] Resolved app ID:', toolInput.appId, '->', realAppId);
-            } else {
-              console.log('[LLMClient] No matching app found for:', toolInput.appId);
-            }
-          } else {
-            console.log('[LLMClient] No mentionedApps in request');
-          }
-
-          // Create the modified app object (preserving the original ID)
-          const modifiedApp: GeneratedApp = {
-            id: realAppId, // Keep the same ID so it updates the existing app
-            name: toolInput.name,
-            description: toolInput.description || '',
-            script: toolInput.script,
-            styles: toolInput.styles,
-            permissions: {
-              domRead: true,
-              domWrite: true,
-              storage: true,
-            },
-          };
-
-          // Format as app block and send
-          const appBlock = this.formatAppBlock(modifiedApp);
-          const responseContent = `I've updated the app. Here's the modified version:\n\n${appBlock}`;
-
-          this.messages[messageIndex] = { role: "assistant", content: responseContent };
-          this.sendMessagesToRenderer();
-          this.sendStreamChunk(request.messageId, { content: responseContent, isComplete: true });
+          this.sendStreamChunk(request.messageId, { content: delta, isComplete: false });
+        }
+      } else if (part.type === 'tool-call' && part.toolName === 'createMiniApp') {
+        await this.handleCreateMiniAppToolCall(part, request, messageIndex);
+        return;
+      } else if (part.type === 'tool-call' && part.toolName === 'modifyApp') {
+        if (this.handleModifyAppToolCall(part, request, messageIndex)) {
           return;
         }
       }
-
-      // Stream completed without tool call
-      this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
-      this.sendMessagesToRenderer();
-      this.sendStreamChunk(request.messageId, { content: accumulatedText, isComplete: true });
-
-    } catch (error) {
-      throw error;
     }
+
+    // Stream completed without tool call
+    this.messages[messageIndex] = { role: "assistant", content: accumulatedText };
+    this.sendMessagesToRenderer();
+    this.sendStreamChunk(request.messageId, { content: accumulatedText, isComplete: true });
   }
 
   /**
