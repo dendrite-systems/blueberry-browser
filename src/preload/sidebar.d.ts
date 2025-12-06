@@ -4,7 +4,6 @@ interface MentionedAppInfo {
   id: string;
   name: string;
   script: string;
-  ui: string;
   styles?: string;
 }
 

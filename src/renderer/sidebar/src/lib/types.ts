@@ -5,7 +5,6 @@ export interface MiniApp {
   createdAt: number
 
   script: string
-  ui: string
   styles?: string
 
   // Site the app was created on - used for favicon display and filtering

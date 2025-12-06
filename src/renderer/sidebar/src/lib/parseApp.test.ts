@@ -9,8 +9,7 @@ describe('parseAppFromMessage', () => {
 {
   "name": "Title Extractor",
   "description": "Extracts titles from page",
-  "script": "const items = await domBridge.queryAll('.title'); return items.map(i => i.text);",
-  "ui": "<h3>Titles:</h3>"
+  "script": "const items = await domBridge.queryAll('.title'); return items.map(i => i.text);"
 }
 \`\`\`
 
@@ -22,7 +21,6 @@ Done!`
     expect(app?.name).toBe('Title Extractor')
     expect(app?.description).toBe('Extracts titles from page')
     expect(app?.script).toContain('domBridge.queryAll')
-    expect(app?.ui).toBe('<h3>Titles:</h3>')
     expect(app?.id).toMatch(/^app-\d+-\w+$/)
   })
 
@@ -62,7 +60,6 @@ Done!`
     expect(app).not.toBeNull()
     expect(app?.name).toBe('Minimal App')
     expect(app?.description).toBe('')
-    expect(app?.ui).toBe('')
   })
 
   it('should parse app with optional styles field', () => {
@@ -70,7 +67,6 @@ Done!`
 {
   "name": "Styled App",
   "script": "return 'hello'",
-  "ui": "<div class='custom'>Hi</div>",
   "styles": ".custom { color: red; }"
 }
 \`\`\``

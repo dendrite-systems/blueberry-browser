@@ -5,7 +5,6 @@ interface ParsedApp {
   name: string
   description: string
   script: string
-  ui: string
   styles?: string
 }
 
@@ -29,7 +28,6 @@ export function parseAppFromMessage(content: string): MiniApp | null {
       description: parsed.description || '',
       createdAt: Date.now(),
       script: parsed.script,
-      ui: parsed.ui || '',
       styles: parsed.styles,
       permissions: {
         domRead: true,

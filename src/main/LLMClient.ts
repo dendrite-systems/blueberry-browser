@@ -7,6 +7,7 @@ import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
 import { generateApp, type GeneratedApp, type ProgressStep } from "./AppGeneratorAgent";
+import { SYSTEM_PROMPTS, TOOL_DESCRIPTIONS } from "./prompts";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -15,7 +16,6 @@ interface MentionedAppInfo {
   id: string;
   name: string;
   script: string;
-  ui: string;
   styles?: string;
 }
 
@@ -159,19 +159,7 @@ export class LLMClient {
         maxSteps: 3, // Allow model to respond after tool use
         tools: {
           createMiniApp: tool({
-            description: `Create a mini-app for one of two purposes:
-
-1. EXTRACTION: Extract data from the current web page
-   - Get titles, links, prices, or other data from the page
-   - Scrape or collect information
-
-2. CRUD/TRACKING: Manage user data with the CrudApp framework
-   - Track lists of things (jobs, expenses, tasks, contacts)
-   - Create data management apps with sortable tables and forms
-   - Build persistent apps that store data locally
-
-Use CRUD when user says: "track", "manage", "log", "list of", "tracker"
-Use EXTRACTION when user says: "from this page", "extract", "scrape", "get from"`,
+            description: TOOL_DESCRIPTIONS.createMiniApp,
             inputSchema: z.object({
               userRequest: z.string().describe('Description of what the user wants the app to do'),
             }),
@@ -181,11 +169,7 @@ Use EXTRACTION when user says: "from this page", "extract", "scrape", "get from"
             },
           }),
           navigateTo: tool({
-            description: `Navigate the browser to a specific URL.
-Use this tool when the user asks to:
-- Go to a specific website or URL
-- Open a webpage
-- Visit a site`,
+            description: TOOL_DESCRIPTIONS.navigateTo,
             inputSchema: z.object({
               url: z.string().describe('The URL to navigate to (must be a valid URL)'),
             }),
@@ -204,11 +188,7 @@ Use this tool when the user asks to:
             },
           }),
           searchWeb: tool({
-            description: `Search the web using Google.
-Use this tool when the user asks to:
-- Search for something
-- Look up information
-- Find something on the web`,
+            description: TOOL_DESCRIPTIONS.searchWeb,
             inputSchema: z.object({
               query: z.string().describe('The search query'),
             }),
@@ -226,28 +206,17 @@ Use this tool when the user asks to:
             },
           }),
           modifyApp: tool({
-            description: `Modify an existing mini-app that the user mentioned with @.
-Use this tool when the user wants to:
-- Update or fix an app they mentioned
-- Add new features to an existing app
-- Change how an app works
-The app's current code is provided in the system context.
-
-IMPORTANT for scripts:
-- domBridge.query/queryAll return DATA OBJECTS (not live DOM elements)
-- To MODIFY the page, use: await domBridge.execute(\`...JS code...\`)
-- Example: await domBridge.execute(\`document.querySelector('#el').style.color = 'red';\`)`,
+            description: TOOL_DESCRIPTIONS.modifyApp,
             inputSchema: z.object({
               appId: z.string().describe('The ID of the app to modify (from the mentioned apps context)'),
               name: z.string().describe('The app name (can be the same or updated)'),
               description: z.string().describe('Updated description of what the app does'),
               script: z.string().describe('The complete updated JavaScript code for the app'),
-              ui: z.string().describe('The complete updated HTML template for the app UI'),
               styles: z.string().optional().describe('Optional updated CSS styles for the app'),
             }),
-            execute: async ({ appId, name, description, script, ui, styles }) => {
+            execute: async ({ appId, name, description, script, styles }) => {
               // Return the modified app - it will be output as an app block
-              return { appId, name, description, script, ui, styles, isModification: true };
+              return { appId, name, description, script, styles, isModification: true };
             },
           }),
         },
@@ -298,7 +267,6 @@ IMPORTANT for scripts:
             name: string;
             description: string;
             script: string;
-            ui: string;
             styles?: string;
           } | undefined;
 
@@ -335,7 +303,6 @@ IMPORTANT for scripts:
             name: toolInput.name,
             description: toolInput.description || '',
             script: toolInput.script,
-            ui: toolInput.ui || '', // CrudApp-style apps may have empty UI
             styles: toolInput.styles,
             permissions: {
               domRead: true,
@@ -531,7 +498,6 @@ ${JSON.stringify(app, null, 2)}
       for (const app of mentionedApps) {
         parts.push(`\n### @${app.name} (id: ${app.id})`);
         parts.push(`Script:\n\`\`\`javascript\n${app.script}\n\`\`\``);
-        parts.push(`UI:\n\`\`\`html\n${app.ui}\n\`\`\``);
         if (app.styles) {
           parts.push(`Styles:\n\`\`\`css\n${app.styles}\n\`\`\``);
         }
@@ -551,40 +517,7 @@ ${JSON.stringify(app, null, 2)}
   }
 
   private getToolInstructions(): string {
-    return `
-## Available Tools
-
-You have access to the following tools:
-
-### createMiniApp
-Creates interactive mini-apps to extract data or interact with the current web page.
-Use when the user asks to:
-- Extract specific data (titles, links, prices, products, etc.)
-- Collect or scrape information from the page
-- Create a reusable tool for the site
-- Build any feature that needs to read or interact with page content
-
-### modifyApp
-Modifies an existing mini-app that the user mentioned with @.
-Use when the user:
-- Mentions an app with @ and asks to change it
-- Wants to fix a bug in an existing app
-- Requests new features for an existing app
-The app's current code will be provided in the context when mentioned.
-
-### navigateTo
-Navigates the browser to a specific URL.
-Use when the user asks to:
-- Go to a website (e.g., "take me to github.com")
-- Open a specific page
-
-### searchWeb
-Searches the web using Google.
-Use when the user asks to:
-- Search for something (e.g., "search for React tutorials")
-- Look up information on the web
-
-For normal questions and conversations, respond directly without using tools.`;
+    return SYSTEM_PROMPTS.TOOL_INSTRUCTIONS;
   }
 
   private truncateText(text: string, maxLength: number): string {
