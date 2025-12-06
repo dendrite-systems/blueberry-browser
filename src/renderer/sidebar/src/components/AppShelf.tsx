@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import { useApps } from '../contexts/AppContext'
 import { Sparkles, X, Globe, Settings } from 'lucide-react'
 import { AppSettings } from './AppSettings'
@@ -6,27 +6,7 @@ import type { MiniApp } from '../lib/types'
 
 export const AppShelf: React.FC = () => {
   const { apps, activeApp, setActiveApp, deleteApp, isLoading } = useApps()
-  const [currentOrigin, setCurrentOrigin] = useState<string | null>(null)
   const [settingsApp, setSettingsApp] = useState<MiniApp | null>(null)
-
-  // Track the current tab's origin to enable/disable apps
-  useEffect(() => {
-    const updateOrigin = async () => {
-      const url = await window.sidebarAPI.getCurrentUrl()
-      if (url) {
-        try {
-          setCurrentOrigin(new URL(url).origin)
-        } catch {
-          setCurrentOrigin(null)
-        }
-      }
-    }
-
-    updateOrigin()
-    // Poll for URL changes since we don't have a proper event
-    const interval = setInterval(updateOrigin, 2000)
-    return () => clearInterval(interval)
-  }, [])
 
   if (isLoading || apps.length === 0) {
     return null
@@ -41,30 +21,20 @@ export const AppShelf: React.FC = () => {
       <div className="flex flex-wrap gap-2">
         {apps.map((app) => {
           const isActive = activeApp?.id === app.id
-          // Check if app matches current site
-          const appOrigin = app.originUrl ? new URL(app.originUrl).origin : null
-          const isMatchingSite = !appOrigin || appOrigin === currentOrigin
-          const isDisabled = !isMatchingSite
 
           return (
             <div
               key={app.id}
-              onClick={() => !isDisabled && setActiveApp(isActive ? null : app)}
+              onClick={() => setActiveApp(isActive ? null : app)}
               className={`
                 group relative flex items-center gap-2 pl-2 pr-2 py-1.5 rounded-full text-xs
-                transition-all duration-200
-                ${isDisabled
-                  ? 'opacity-40 cursor-not-allowed'
-                  : 'cursor-pointer'
-                }
+                transition-all duration-200 cursor-pointer
                 ${isActive
                   ? 'bg-primary text-primary-foreground shadow-sm'
-                  : isDisabled
-                    ? 'bg-muted/30 text-muted-foreground'
-                    : 'bg-muted/50 hover:bg-muted text-foreground'
+                  : 'bg-muted/50 hover:bg-muted text-foreground'
                 }
               `}
-              title={isDisabled ? `Only works on ${appOrigin}` : app.description}
+              title={app.description}
             >
               {/* Favicon or default icon */}
               {app.faviconUrl ? (

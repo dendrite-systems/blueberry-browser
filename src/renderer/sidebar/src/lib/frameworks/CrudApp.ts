@@ -839,7 +839,13 @@ class CrudApp {
         <div class="bg-background rounded-xl shadow-xl w-[90%] max-w-md max-h-[90vh] overflow-y-auto crud-modal-content">
           <div class="flex items-center justify-between px-5 py-4 border-b border-border">
             <h3 class="text-lg font-semibold">\${isEdit ? 'Edit' : 'Add'} \${this.config.name}</h3>
-            <button type="button" class="p-1 rounded hover:bg-muted" data-action="close-modal">✕</button>
+            <div class="flex items-center gap-2">
+              <button type="button" class="px-2 py-1 text-xs border border-border rounded hover:bg-muted flex items-center gap-1" data-action="fill-from-page" title="Extract data from the current page using AI vision">
+                <span class="fill-btn-icon">📷</span>
+                <span class="fill-btn-text">Fill from Page</span>
+              </button>
+              <button type="button" class="p-1 rounded hover:bg-muted" data-action="close-modal">✕</button>
+            </div>
           </div>
           <form class="crud-form p-5">
             \${Object.entries(this.config.schema).map(([field, config]) =>
@@ -969,6 +975,10 @@ class CrudApp {
               await self.handleSave(formEl);
             }
             break;
+          case 'fill-from-page':
+            console.log('[CrudApp] Fill from page action triggered');
+            await self.fillFromPage();
+            break;
         }
       });
 
@@ -1057,6 +1067,86 @@ class CrudApp {
 
     await this.loadRecords();
     this.closeModal();
+  }
+
+  async fillFromPage() {
+    console.log('[CrudApp] fillFromPage - starting vision extraction');
+
+    // Show loading state on button
+    const fillBtn = document.querySelector('[data-action="fill-from-page"]');
+    if (fillBtn) {
+      fillBtn.disabled = true;
+      const iconEl = fillBtn.querySelector('.fill-btn-icon');
+      const textEl = fillBtn.querySelector('.fill-btn-text');
+      if (iconEl) iconEl.textContent = '⏳';
+      if (textEl) textEl.textContent = 'Extracting...';
+    }
+
+    try {
+      // Build extraction schema from config
+      const extractionSchema = {};
+      for (const [field, config] of Object.entries(this.config.schema)) {
+        extractionSchema[field] = {
+          type: config.type,
+          description: config.label || this.capitalize(field),
+        };
+      }
+
+      console.log('[CrudApp] Calling vision.extract with schema:', extractionSchema);
+
+      // Call vision extraction API
+      const result = await window.vision.extract(extractionSchema);
+      console.log('[CrudApp] Vision extraction result:', result);
+
+      if (result.success && result.data) {
+        // Fill form fields with extracted data
+        const form = document.querySelector('.crud-form');
+        if (form) {
+          for (const [field, value] of Object.entries(result.data)) {
+            if (value == null) continue;
+
+            const input = form.querySelector(\`[name="\${field}"]\`);
+            if (!input) continue;
+
+            const config = this.config.schema[field];
+            if (config?.type === 'checkbox') {
+              input.checked = Boolean(value);
+            } else if (config?.type === 'select') {
+              // Try to match select option
+              const options = Array.from(input.options);
+              const match = options.find(opt =>
+                opt.value.toLowerCase() === String(value).toLowerCase() ||
+                opt.text.toLowerCase() === String(value).toLowerCase()
+              );
+              if (match) {
+                input.value = match.value;
+              }
+            } else {
+              input.value = String(value);
+            }
+
+            // Dispatch input event to trigger any listeners
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          console.log('[CrudApp] Form fields filled from page');
+        }
+      } else if (result.error) {
+        console.error('[CrudApp] Vision extraction error:', result.error);
+        alert('Failed to extract data: ' + result.error);
+      }
+    } catch (error) {
+      console.error('[CrudApp] fillFromPage error:', error);
+      alert('Failed to extract data from page: ' + error.message);
+    } finally {
+      // Reset button state
+      if (fillBtn) {
+        fillBtn.disabled = false;
+        const iconEl = fillBtn.querySelector('.fill-btn-icon');
+        const textEl = fillBtn.querySelector('.fill-btn-text');
+        if (iconEl) iconEl.textContent = '📷';
+        if (textEl) textEl.textContent = 'Fill from Page';
+      }
+    }
   }
 
   getFieldLabel(field) {

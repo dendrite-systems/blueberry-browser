@@ -140,6 +140,18 @@ export const AppSandbox: React.FC<AppSandboxProps> = ({
             break
           }
 
+          case 'vision-extract': {
+            const result = await window.sidebarAPI.vision.extract(data.schema)
+            sendResponse(data.id, result)
+            break
+          }
+
+          case 'vision-screenshot': {
+            const result = await window.sidebarAPI.vision.screenshot()
+            sendResponse(data.id, result)
+            break
+          }
+
           default: {
             // Handle unknown message types or error messages
             const unknownData = data as { type: string; value?: unknown }

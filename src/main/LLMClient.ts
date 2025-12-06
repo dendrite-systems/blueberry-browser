@@ -289,22 +289,53 @@ IMPORTANT for scripts:
           return;
         } else if (part.type === 'tool-call' && part.toolName === 'modifyApp') {
           // modifyApp tool was called - output the modified app as an app block
-          const toolInput = (part as any).args as {
+          console.log('[LLMClient] modifyApp tool called, part:', JSON.stringify(part, null, 2));
+
+          // Try to get args from different possible locations (AI SDK version differences)
+          const partAny = part as any;
+          const toolInput = (partAny.args || partAny.toolCall?.args || partAny.input) as {
             appId: string;
             name: string;
             description: string;
             script: string;
             ui: string;
             styles?: string;
-          };
+          } | undefined;
+
+          // Validate tool input (ui can be empty for CrudApp-style apps)
+          if (!toolInput?.appId || !toolInput?.name || !toolInput?.script) {
+            console.error('[LLMClient] modifyApp called with invalid args:', toolInput);
+            console.error('[LLMClient] Available properties on part:', Object.keys(partAny));
+            continue;
+          }
+
+          // LLM might use app name instead of ID - look up the real ID from mentioned apps
+          let realAppId = toolInput.appId;
+          console.log('[LLMClient] Looking up app ID. mentionedApps:',
+            request.mentionedApps?.map(a => ({ id: a.id, name: a.name })));
+
+          if (request.mentionedApps && request.mentionedApps.length > 0) {
+            // Try to find the app by ID first, then by name
+            const matchedApp = request.mentionedApps.find(
+              app => app.id === toolInput.appId || app.name === toolInput.appId
+            );
+            if (matchedApp) {
+              realAppId = matchedApp.id;
+              console.log('[LLMClient] Resolved app ID:', toolInput.appId, '->', realAppId);
+            } else {
+              console.log('[LLMClient] No matching app found for:', toolInput.appId);
+            }
+          } else {
+            console.log('[LLMClient] No mentionedApps in request');
+          }
 
           // Create the modified app object (preserving the original ID)
           const modifiedApp: GeneratedApp = {
-            id: toolInput.appId, // Keep the same ID so it updates the existing app
+            id: realAppId, // Keep the same ID so it updates the existing app
             name: toolInput.name,
-            description: toolInput.description,
+            description: toolInput.description || '',
             script: toolInput.script,
-            ui: toolInput.ui,
+            ui: toolInput.ui || '', // CrudApp-style apps may have empty UI
             styles: toolInput.styles,
             permissions: {
               domRead: true,

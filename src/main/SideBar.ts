@@ -51,7 +51,7 @@ export class SideBar {
 
     const bounds = this.baseWindow.getBounds();
     this.webContentsView.setBounds({
-      x: bounds.width - 400, // 400px width sidebar on the right
+      x: bounds.width - 400,
       y: 88, // Start below the topbar
       width: 400,
       height: bounds.height - 88, // Subtract topbar height

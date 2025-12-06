@@ -88,6 +88,14 @@ const sidebarAPI = {
   search: (query: string) =>
     electronAPI.ipcRenderer.invoke("sidebar-search", query),
 
+  // Vision extraction - use LLM to extract structured data from page screenshot
+  vision: {
+    extract: (schema: Record<string, { type: string; description?: string }>) =>
+      electronAPI.ipcRenderer.invoke("vision-extract", schema),
+    screenshot: () =>
+      electronAPI.ipcRenderer.invoke("vision-screenshot"),
+  },
+
   // Debug utilities
   openDevTools: () => electronAPI.ipcRenderer.invoke("open-sidebar-devtools"),
   debugLog: (...args: unknown[]) =>

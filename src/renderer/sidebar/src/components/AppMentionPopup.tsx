@@ -79,15 +79,16 @@ export const AppMentionPopup: React.FC<AppMentionPopupProps> = ({
 
 // Helper to extract mentioned app names from message text
 export function extractMentionedApps(text: string, apps: MiniApp[]): MiniApp[] {
-  const mentionRegex = /@(\w+(?:\s+\w+)*)/g
   const mentioned: MiniApp[] = []
-  let match
+  const lowerText = text.toLowerCase()
 
-  while ((match = mentionRegex.exec(text)) !== null) {
-    const mentionName = match[1].toLowerCase()
-    const app = apps.find(a => a.name.toLowerCase() === mentionName)
-    if (app && !mentioned.some(m => m.id === app.id)) {
-      mentioned.push(app)
+  // Check for each app name in the text (case-insensitive)
+  for (const app of apps) {
+    const mentionPattern = `@${app.name.toLowerCase()}`
+    if (lowerText.includes(mentionPattern)) {
+      if (!mentioned.some(m => m.id === app.id)) {
+        mentioned.push(app)
+      }
     }
   }
 

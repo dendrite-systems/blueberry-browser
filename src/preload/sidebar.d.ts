@@ -51,6 +51,24 @@ interface DOMBridge {
   hide: (selector: string) => Promise<number>;
 }
 
+interface VisionExtractResult {
+  success?: boolean;
+  data?: Record<string, unknown>;
+  error?: string;
+  raw?: string;
+}
+
+interface VisionScreenshotResult {
+  success?: boolean;
+  dataUrl?: string;
+  error?: string;
+}
+
+interface VisionBridge {
+  extract: (schema: Record<string, { type: string; description?: string }>) => Promise<VisionExtractResult>;
+  screenshot: () => Promise<VisionScreenshotResult>;
+}
+
 interface NavigationEvent {
   url: string;
   tabId: string;
@@ -80,6 +98,9 @@ interface SidebarAPI {
 
   // DOM bridge for mini-apps
   domBridge: DOMBridge;
+
+  // Vision extraction - use LLM to extract structured data from page screenshot
+  vision: VisionBridge;
 
   // Navigation - control browser from sidebar
   navigate: (url: string) => Promise<boolean>;
