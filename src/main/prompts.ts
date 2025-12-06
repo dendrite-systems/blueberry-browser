@@ -23,12 +23,11 @@ The user's messages may include screenshots of the current page as the first ima
 You have access to the following tools:
 
 ### createMiniApp
-Creates interactive mini-apps to extract data or interact with the current web page.
+Creates CRUD mini-apps for tracking and managing data.
 Use when the user asks to:
-- Extract specific data (titles, links, prices, products, etc.)
-- Collect or scrape information from the page
-- Create a reusable tool for the site
-- Build any feature that needs to read or interact with page content
+- Track or manage lists (jobs, expenses, tasks, contacts, etc.)
+- Create a tracker or logging app
+- Build a persistent data management tool
 
 ### modifyApp
 Modifies an existing mini-app that the user mentioned with @.
@@ -47,23 +46,22 @@ Use when the user asks to:
 For normal questions and conversations, respond directly without using tools.`,
 };
 
+
 /**
  * Tool descriptions for AI SDK tool definitions
  */
 export const TOOL_DESCRIPTIONS = {
-  createMiniApp: `Create a mini-app for one of two purposes:
+  createMiniApp: `Create a CRUD mini-app to manage and track user data.
 
-1. EXTRACTION: Extract data from the current web page
-   - Get titles, links, prices, or other data from the page
-   - Scrape or collect information
+Features:
+- Sortable tables with customizable columns
+- Forms for adding/editing entries
+- Persistent local storage (IndexedDB)
+- "Fill from Page" button uses AI vision to extract data from current webpage
 
-2. CRUD/TRACKING: Manage user data with the CrudApp framework
-   - Track lists of things (jobs, expenses, tasks, contacts)
-   - Create data management apps with sortable tables and forms
-   - Build persistent apps that store data locally
+Use cases: job applications, expenses, tasks, contacts, reading lists, inventory, etc.
 
-Use CRUD when user says: "track", "manage", "log", "list of", "tracker"
-Use EXTRACTION when user says: "from this page", "extract", "scrape", "get from"`,
+Trigger words: "track", "manage", "log", "list of", "tracker", "keep track"`,
 
   navigateTo: `Navigate the browser to a specific URL.
 Use this tool when the user asks to:
