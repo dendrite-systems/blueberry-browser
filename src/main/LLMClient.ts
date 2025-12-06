@@ -199,10 +199,27 @@ export class LLMClient {
           appId: z.string().describe('The ID of the app to modify (from the mentioned apps context)'),
           name: z.string().describe('The app name (can be the same or updated)'),
           description: z.string().describe('Updated description of what the app does'),
-          script: z.string().describe('The complete updated JavaScript code for the app'),
-          styles: z.string().optional().describe('Optional updated CSS styles for the app'),
+          config: z.object({
+            name: z.string(),
+            description: z.string(),
+            schema: z.record(z.string(), z.object({
+              type: z.enum(['text', 'textarea', 'number', 'date', 'select', 'checkbox', 'url', 'email']),
+              label: z.string().optional(),
+              required: z.boolean().optional(),
+              options: z.array(z.string()).optional(),
+              placeholder: z.string().optional(),
+              defaultValue: z.union([z.string(), z.number(), z.boolean()]).optional(),
+            })),
+            columns: z.array(z.string()).optional(),
+            sortable: z.boolean().optional(),
+            searchable: z.boolean().optional(),
+            defaultSort: z.object({
+              field: z.string(),
+              direction: z.enum(['asc', 'desc']),
+            }).optional(),
+          }).describe('The complete updated CrudApp config'),
         }),
-        execute: async ({ appId, name, description, script, styles }) => {
+        execute: async ({ appId, name, description, config }) => {
           if (!this.streamContext) return { error: 'No stream context' };
 
           const { request, messageIndex } = this.streamContext;
@@ -212,8 +229,7 @@ export class LLMClient {
             id: realAppId,
             name,
             description: description || '',
-            script,
-            styles,
+            config,
             permissions: { domRead: true, domWrite: true, storage: true },
           };
 
@@ -552,13 +568,10 @@ ${JSON.stringify(app, null, 2)}
       parts.push("\n## Mentioned Apps (user is asking about these)");
       for (const app of mentionedApps) {
         parts.push(`\n### @${app.name} (id: ${app.id})`);
-        parts.push(`Script:\n\`\`\`javascript\n${app.script}\n\`\`\``);
-        if (app.styles) {
-          parts.push(`Styles:\n\`\`\`css\n${app.styles}\n\`\`\``);
-        }
+        parts.push(`Config:\n\`\`\`json\n${JSON.stringify(app.config, null, 2)}\n\`\`\``);
       }
       parts.push("\nThe user has mentioned these apps with @. They may want to modify, improve, or ask questions about them.");
-      parts.push("If the user wants to modify an app, use the modifyApp tool with the app's id and the updated code.");
+      parts.push("If the user wants to modify an app, use the modifyApp tool with the app's id and the updated config.");
     }
 
     parts.push(

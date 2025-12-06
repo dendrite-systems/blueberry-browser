@@ -1,11 +1,10 @@
-import type { MiniApp } from './types'
+import type { MiniApp, CrudAppConfig } from './types'
 
 interface ParsedApp {
   id?: string  // Optional - preserve existing ID for modifications
   name: string
   description: string
-  script: string
-  styles?: string
+  config: CrudAppConfig
 }
 
 export function parseAppFromMessage(content: string): MiniApp | null {
@@ -15,7 +14,7 @@ export function parseAppFromMessage(content: string): MiniApp | null {
   try {
     const parsed: ParsedApp = JSON.parse(match[1])
 
-    if (!parsed.name || !parsed.script) {
+    if (!parsed.name || !parsed.config) {
       return null
     }
 
@@ -27,8 +26,7 @@ export function parseAppFromMessage(content: string): MiniApp | null {
       name: parsed.name,
       description: parsed.description || '',
       createdAt: Date.now(),
-      script: parsed.script,
-      styles: parsed.styles,
+      config: parsed.config,
       permissions: {
         domRead: true,
         domWrite: true,

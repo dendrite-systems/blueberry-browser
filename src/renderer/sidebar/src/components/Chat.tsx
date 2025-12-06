@@ -445,8 +445,8 @@ export const Chat: React.FC = () => {
                         triggers: existingApp.triggers,
                     })
                 } else {
-                    // New app - check for duplicates by name+script
-                    const isDuplicate = apps.some(a => a.name === app.name && a.script === app.script)
+                    // New app - check for duplicates by name+config
+                    const isDuplicate = apps.some(a => a.name === app.name && JSON.stringify(a.config) === JSON.stringify(app.config))
                     if (!isDuplicate) {
                         // Fetch current tab info to attach site context
                         window.sidebarAPI.getActiveTabInfo().then(tabInfo => {

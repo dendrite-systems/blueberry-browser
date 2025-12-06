@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
-import type { MiniApp } from '../lib/types'
+import type { MiniApp, CrudAppConfig } from '../lib/types'
 
 interface Message {
     id: string
@@ -13,9 +13,7 @@ interface Message {
 interface MentionedAppInfo {
     id: string
     name: string
-    script: string
-    ui: string
-    styles?: string
+    config: CrudAppConfig
 }
 
 interface ChatContextType {
@@ -81,9 +79,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const mentionedAppInfo: MentionedAppInfo[] | undefined = mentionedApps?.map(app => ({
                 id: app.id,
                 name: app.name,
-                script: app.script,
-                ui: app.ui,
-                styles: app.styles,
+                config: app.config,
             }))
 
             // Send message to main process (which will handle context)

@@ -2,13 +2,26 @@
  * Build App HTML
  *
  * Generates the complete HTML document to inject into a sandboxed iframe.
- * Includes Tailwind CSS, the bridge script, CrudApp framework, and the app script.
- * Updated: Fixed modal button event handling
+ * Includes Tailwind CSS, the bridge script, CrudApp framework, and the app config.
  */
 
 import type { MiniApp } from './types'
 import { getBridgeScript } from './iframeBridge'
 import { getCrudAppFrameworkCode } from './frameworks/CrudApp'
+
+/**
+ * Generate the app initialization script from config.
+ * This creates the CrudApp instance and initializes it.
+ */
+function generateAppScript(app: MiniApp): string {
+  const configJson = JSON.stringify(app.config)
+  return `
+    const config = ${configJson};
+    const app = new CrudApp(config);
+    app._init(storage, ui);
+    app.render();
+  `
+}
 
 /**
  * Get compiled CSS from the parent document's stylesheets.
@@ -150,9 +163,6 @@ export function buildAppHtml(app: MiniApp): string {
     /* Compiled Tailwind CSS from parent */
     ${compiledCss}
 
-    /* App-specific styles */
-    ${app.styles || ''}
-
     /* Base styles for iframe */
     html, body {
       height: 100%;
@@ -188,8 +198,7 @@ export function buildAppHtml(app: MiniApp): string {
     // App script
     (async () => {
       try {
-        // Auto-inject _init call for CrudApp if missing (backward compatibility)
-        ${injectCrudAppInit(app.script)}
+        ${generateAppScript(app)}
       } catch (error) {
         console.error('[App Error]', error);
         const appEl = document.getElementById('app');
@@ -220,21 +229,4 @@ function escapeHtml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;')
-}
-
-/**
- * Auto-inject _init call for CrudApp scripts that are missing it.
- * This provides backward compatibility for apps generated before
- * the _init call was added to the template.
- */
-function injectCrudAppInit(script: string): string {
-  // Check if this is a CrudApp script that's missing _init
-  if (script.includes('new CrudApp(') && !script.includes('._init(')) {
-    // Insert _init call before .render()
-    return script.replace(
-      /(\w+)\.render\(\)/g,
-      '$1._init(storage, ui);\n$1.render()'
-    )
-  }
-  return script
 }

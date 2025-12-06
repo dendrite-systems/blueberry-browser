@@ -1,20 +1,67 @@
 /**
  * App Generator Agent
- * Generates CRUD mini-apps using the CrudApp framework
+ * Generates CRUD mini-apps using structured JSON config (not JS code)
  */
 
-import { generateText, tool } from 'ai';
+import { generateObject } from 'ai';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
-import { CRUD_APP_PROMPT } from './prompts';
 
-/** App data returned by generation/modification */
+// =============================================================================
+// Zod Schema for CrudAppConfig
+// This defines the structure that the LLM will generate
+// =============================================================================
+
+const FieldTypeSchema = z.enum([
+  'text',
+  'textarea',
+  'number',
+  'date',
+  'select',
+  'checkbox',
+  'url',
+  'email',
+]);
+
+const FieldConfigSchema = z.object({
+  type: FieldTypeSchema,
+  label: z.string().optional().describe('Display label for the field'),
+  required: z.boolean().optional().describe('Whether this field is required'),
+  options: z.array(z.string()).optional().describe('Options for select type'),
+  placeholder: z.string().optional().describe('Placeholder text'),
+  defaultValue: z.union([z.string(), z.number(), z.boolean()]).optional()
+    .describe('Default value. Use "today" for date fields to auto-fill current date'),
+});
+
+const CrudAppConfigSchema = z.object({
+  name: z.string().describe('Short, descriptive name (e.g., "Job Tracker", "Expense Log")'),
+  description: z.string().describe('Brief description of what the app tracks'),
+  schema: z.record(z.string(), FieldConfigSchema)
+    .describe('Fields to track. Keys are field names (camelCase), values define field config'),
+  columns: z.array(z.string()).optional()
+    .describe('Which fields to show in table view. Defaults to all fields'),
+  sortable: z.boolean().optional().default(true)
+    .describe('Enable column sorting'),
+  searchable: z.boolean().optional().default(true)
+    .describe('Enable search bar'),
+  defaultSort: z.object({
+    field: z.string(),
+    direction: z.enum(['asc', 'desc']),
+  }).optional().describe('Default sort order'),
+});
+
+export type CrudAppConfig = z.infer<typeof CrudAppConfigSchema>;
+
+// =============================================================================
+// Types
+// =============================================================================
+
+/** App data returned by generation */
 export interface GeneratedApp {
   id?: string;
   name: string;
   description: string;
-  script: string;
-  styles?: string;
+  config: CrudAppConfig;
   permissions?: {
     domRead: boolean;
     domWrite: boolean;
@@ -39,8 +86,36 @@ interface GenerateAppResult {
   error?: string;
 }
 
+// =============================================================================
+// System prompt for the LLM
+// =============================================================================
+
+const CRUD_CONFIG_SYSTEM_PROMPT = `You are an expert at designing data schemas for CRUD applications.
+Given a user request, generate a configuration for a data tracking app.
+
+Guidelines:
+- Use camelCase for field names (e.g., "dateApplied", "companyName")
+- Choose appropriate field types:
+  - text: Single line input (names, titles)
+  - textarea: Multi-line input (notes, descriptions)
+  - number: Numeric values (amounts, ratings 1-5)
+  - date: Dates (use defaultValue: "today" for auto-fill)
+  - select: Dropdown with options (status, category)
+  - checkbox: Boolean toggle
+  - url: Links
+  - email: Email addresses
+- Mark important fields as required
+- Include 4-6 meaningful fields, not too many
+- For status fields, include realistic options for the domain
+- Set sensible defaults (e.g., "today" for date fields, first option for selects)
+- Choose columns that give a good overview (3-5 columns)`;
+
+// =============================================================================
+// Main function
+// =============================================================================
+
 /**
- * Generate a CRUD mini-app based on user request
+ * Generate a CRUD mini-app config based on user request
  */
 export async function generateApp(options: GenerateAppOptions): Promise<GenerateAppResult> {
   const { userRequest, model, onProgress } = options;
@@ -48,54 +123,28 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
   onProgress?.({ type: 'analyzing', message: 'Designing data structure...' });
 
   try {
-    console.log('[AppGeneratorAgent] Starting CRUD app generation...');
+    console.log('[AppGeneratorAgent] Starting CRUD config generation...');
 
-    const result = await generateText({
+    const result = await generateObject({
       model,
-      prompt: CRUD_APP_PROMPT(userRequest),
-      tools: {
-        finalizeApp: tool({
-          description: 'Create the CRUD app. You MUST call this tool.',
-          inputSchema: z.object({
-            name: z.string().describe('Short, descriptive name for the app'),
-            description: z.string().describe('Brief description of what the app does'),
-            script: z.string().describe('JavaScript code using the CrudApp framework'),
-          }),
-          execute: async (app) => {
-            console.log('[AppGeneratorAgent] finalizeApp called with:', app.name);
-            onProgress?.({ type: 'creating', message: `Creating app: ${app.name}` });
-            return { success: true, app };
-          },
-        }),
-      },
-      toolChoice: 'required',
-      maxSteps: 3,
+      schema: CrudAppConfigSchema,
+      system: CRUD_CONFIG_SYSTEM_PROMPT,
+      prompt: `Create a CRUD app configuration for: "${userRequest}"`,
     });
 
-    console.log('[AppGeneratorAgent] Result steps:', result.steps.length);
+    const config = result.object;
+    console.log('[AppGeneratorAgent] Config generated:', config.name);
 
-    // Find the finalized app
-    const finalizeCall = result.steps
-      .flatMap(step => step.toolCalls || [])
-      .find(call => call.toolName === 'finalizeApp');
+    onProgress?.({ type: 'creating', message: `Creating app: ${config.name}` });
+    onProgress?.({ type: 'done', message: 'App created!' });
 
-    if (finalizeCall) {
-      // AI SDK may use 'args' or 'input' depending on version
-      const appData = (finalizeCall as any).args || (finalizeCall as any).input;
-      if (appData) {
-        console.log('[AppGeneratorAgent] App created:', appData.name);
-        onProgress?.({ type: 'done', message: 'App created!' });
-        return {
-          success: true,
-          app: appData as GeneratedApp,
-        };
-      }
-    }
-
-    console.log('[AppGeneratorAgent] No finalized app found in steps');
     return {
-      success: false,
-      error: 'Failed to generate app configuration.',
+      success: true,
+      app: {
+        name: config.name,
+        description: config.description,
+        config,
+      },
     };
   } catch (error) {
     console.error('[AppGeneratorAgent] Error:', error);
