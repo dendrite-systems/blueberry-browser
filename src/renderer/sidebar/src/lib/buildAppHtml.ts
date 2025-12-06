@@ -7,7 +7,8 @@
 
 import type { MiniApp } from './types'
 import { getBridgeScript } from './iframeBridge'
-import { getCrudAppFrameworkCode } from './frameworks/CrudApp'
+// @ts-expect-error - Vite ?raw import
+import crudAppRuntimeCode from './frameworks/CrudAppRuntime.js?raw'
 
 /**
  * Generate the app initialization script from config.
@@ -146,7 +147,6 @@ function getCssVariables(): string {
  */
 export function buildAppHtml(app: MiniApp): string {
   const bridgeScript = getBridgeScript()
-  const crudFramework = getCrudAppFrameworkCode()
   const compiledCss = getCompiledStyles()
   const cssVariables = getCssVariables()
 
@@ -190,8 +190,8 @@ export function buildAppHtml(app: MiniApp): string {
   </script>
 
   <script>
-    // CrudApp framework
-    ${crudFramework}
+    // CrudApp framework (compiled from TypeScript at build time)
+    ${crudAppRuntimeCode}
   </script>
 
   <script>
