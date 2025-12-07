@@ -66,6 +66,40 @@ interface VisionBridge {
   screenshot: () => Promise<VisionScreenshotResult>;
 }
 
+interface SchemaPreview {
+  config: {
+    name: string;
+    description: string;
+    schema: Record<string, {
+      type: string;
+      label?: string;
+      required?: boolean;
+      options?: string[];
+      placeholder?: string;
+      defaultValue?: string | number | boolean;
+    }>;
+    columns?: string[];
+    sortable?: boolean;
+    searchable?: boolean;
+    defaultSort?: { field: string; direction: 'asc' | 'desc' };
+  };
+  refinementCount: number;
+  /** If set, this preview is modifying an existing app (preserve this ID on approve) */
+  existingAppId?: string;
+}
+
+interface ApproveSchemaResult {
+  success: boolean;
+  app?: any;
+  error?: string;
+}
+
+interface RefineSchemaResult {
+  success: boolean;
+  preview?: SchemaPreview;
+  error?: string;
+}
+
 interface NavigationEvent {
   url: string;
   tabId: string;
@@ -80,6 +114,11 @@ interface SidebarAPI {
   getMessages: () => Promise<any[]>;
   onMessagesUpdated: (callback: (messages: any[]) => void) => void;
   removeMessagesUpdatedListener: () => void;
+
+  // Schema preview actions (for iterative app creation)
+  approveSchemaPreview: () => Promise<ApproveSchemaResult>;
+  refineSchemaPreview: (feedback: string) => Promise<RefineSchemaResult>;
+  getPendingPreview: () => Promise<SchemaPreview | null>;
 
   // Navigation events - for auto-activating apps
   onTabNavigated: (callback: (data: NavigationEvent) => void) => void;

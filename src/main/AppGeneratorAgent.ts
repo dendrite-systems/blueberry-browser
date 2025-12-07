@@ -87,6 +87,31 @@ interface GenerateAppResult {
   error?: string;
 }
 
+/** Schema preview for iterative refinement */
+export interface SchemaPreview {
+  config: CrudAppConfig;
+  refinementCount: number;
+  /** If set, this preview is modifying an existing app (preserve this ID on approve) */
+  existingAppId?: string;
+}
+
+interface GeneratePreviewOptions {
+  userRequest: string;
+  model: LanguageModel;
+}
+
+interface RefineSchemaOptions {
+  currentConfig: CrudAppConfig;
+  feedback: string;
+  model: LanguageModel;
+}
+
+interface PreviewResult {
+  success: boolean;
+  preview?: SchemaPreview;
+  error?: string;
+}
+
 // =============================================================================
 // Main function
 // =============================================================================
@@ -132,4 +157,101 @@ export async function generateApp(options: GenerateAppOptions): Promise<Generate
       error: errorMsg,
     };
   }
+}
+
+// =============================================================================
+// Schema Preview Functions (for iterative refinement)
+// =============================================================================
+
+/**
+ * Generate a schema preview without creating the app.
+ * Returns a preview that can be refined before final creation.
+ */
+export async function generateSchemaPreview(options: GeneratePreviewOptions): Promise<PreviewResult> {
+  const { userRequest, model } = options;
+
+  try {
+    console.log('[AppGeneratorAgent] Generating schema preview...');
+
+    const result = await generateObject({
+      model,
+      schema: CrudAppConfigSchema,
+      system: CRUD_CONFIG_SYSTEM_PROMPT,
+      prompt: `Create a CRUD app configuration for: "${userRequest}"`,
+    });
+
+    const config = result.object;
+    console.log('[AppGeneratorAgent] Preview generated:', config.name);
+
+    return {
+      success: true,
+      preview: {
+        config,
+        refinementCount: 0,
+      },
+    };
+  } catch (error) {
+    console.error('[AppGeneratorAgent] Preview error:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error',
+    };
+  }
+}
+
+/**
+ * Refine an existing schema based on user feedback.
+ * Returns an updated preview with incremented refinement count.
+ */
+export async function refineSchema(options: RefineSchemaOptions): Promise<PreviewResult> {
+  const { currentConfig, feedback, model } = options;
+
+  try {
+    console.log('[AppGeneratorAgent] Refining schema with feedback:', feedback);
+
+    const result = await generateObject({
+      model,
+      schema: CrudAppConfigSchema,
+      system: CRUD_CONFIG_SYSTEM_PROMPT,
+      prompt: `Here is an existing CRUD app configuration:
+
+\`\`\`json
+${JSON.stringify(currentConfig, null, 2)}
+\`\`\`
+
+The user wants to modify it with this feedback: "${feedback}"
+
+Generate an updated configuration that incorporates this feedback while preserving the overall structure and any fields/settings not mentioned in the feedback.`,
+    });
+
+    const config = result.object;
+    console.log('[AppGeneratorAgent] Schema refined:', config.name);
+
+    return {
+      success: true,
+      preview: {
+        config,
+        refinementCount: (currentConfig as any)._refinementCount + 1 || 1,
+      },
+    };
+  } catch (error) {
+    console.error('[AppGeneratorAgent] Refine error:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error',
+    };
+  }
+}
+
+/**
+ * Convert a schema preview to a final GeneratedApp.
+ * If existingAppId is set, include it so the frontend knows this is a modification.
+ */
+export function previewToApp(preview: SchemaPreview): GeneratedApp {
+  return {
+    id: preview.existingAppId, // Will be undefined for new apps
+    name: preview.config.name,
+    description: preview.config.description,
+    config: preview.config,
+  };
 }

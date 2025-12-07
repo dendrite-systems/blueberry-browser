@@ -180,6 +180,21 @@ export class EventManager {
     ipcMain.handle("sidebar-get-messages", () => {
       return this.mainWindow.sidebar.client.getMessages();
     });
+
+    // Schema preview actions
+    ipcMain.handle("approve-schema-preview", async () => {
+      const app = await this.mainWindow.sidebar.client.approveSchemaPreview();
+      return app ? { success: true, app } : { success: false, error: "No pending preview" };
+    });
+
+    ipcMain.handle("refine-schema-preview", async (_, feedback: string) => {
+      const preview = await this.mainWindow.sidebar.client.refineSchemaPreview(feedback);
+      return preview ? { success: true, preview } : { success: false, error: "Failed to refine" };
+    });
+
+    ipcMain.handle("get-pending-preview", () => {
+      return this.mainWindow.sidebar.client.getPendingPreview();
+    });
   }
 
   private handlePageContentEvents(): void {

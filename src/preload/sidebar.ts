@@ -27,6 +27,12 @@ const sidebarAPI = {
 
   getMessages: () => electronAPI.ipcRenderer.invoke("sidebar-get-messages"),
 
+  // Schema preview actions (for iterative app creation)
+  approveSchemaPreview: () => electronAPI.ipcRenderer.invoke("approve-schema-preview"),
+  refineSchemaPreview: (feedback: string) =>
+    electronAPI.ipcRenderer.invoke("refine-schema-preview", feedback),
+  getPendingPreview: () => electronAPI.ipcRenderer.invoke("get-pending-preview"),
+
   onChatResponse: (callback: (data: ChatResponse) => void) => {
     electronAPI.ipcRenderer.on("chat-response", (_, data) => callback(data));
   },

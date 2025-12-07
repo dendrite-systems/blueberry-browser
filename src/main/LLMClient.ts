@@ -6,7 +6,16 @@ import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
-import { generateApp, type GeneratedApp, type ProgressStep } from "./AppGeneratorAgent";
+import {
+  generateApp,
+  generateSchemaPreview,
+  refineSchema,
+  previewToApp,
+  type GeneratedApp,
+  type ProgressStep,
+  type SchemaPreview,
+  type CrudAppConfig,
+} from "./AppGeneratorAgent";
 import { SYSTEM_PROMPTS, TOOL_DESCRIPTIONS, VISION_EXTRACT_PROMPT } from "./prompts";
 
 // Load environment variables from .env file
@@ -47,6 +56,10 @@ export class LLMClient {
   private readonly modelName: string;
   private readonly model: LanguageModel | null;
   private messages: CoreMessage[] = [];
+
+  // Pending schema preview for iterative refinement
+  private pendingPreview: SchemaPreview | null = null;
+  private pendingPreviewMessageIndex: number = -1;
 
   constructor(webContents: WebContents) {
     this.webContents = webContents;
@@ -131,10 +144,12 @@ export class LLMClient {
       }
 
       // Use streaming with tools - LLM decides when to create apps
+      console.log('[LLMClient] Processing chat message:', request.message.substring(0, 50));
+      console.log('[LLMClient] Mentioned apps:', request.mentionedApps?.map(a => `${a.name}(${a.id})`));
       const messages = await this.prepareMessagesWithContext(request);
       await this.streamResponseWithTools(messages, request);
     } catch (error) {
-      console.error("Error in LLM request:", error);
+      console.error("[LLMClient] Error in LLM request:", error);
       this.handleStreamError(error, request.messageId);
     }
   }
@@ -219,22 +234,27 @@ export class LLMClient {
             }).optional(),
           }).describe('The complete updated CrudApp config'),
         }),
-        execute: async ({ appId, name, description, config }) => {
+        execute: async ({ appId, config }) => {
           if (!this.streamContext) return { error: 'No stream context' };
 
           const { request, messageIndex } = this.streamContext;
           const realAppId = this.resolveAppId(appId, request.mentionedApps);
+          console.log('[modifyApp] appId:', appId, 'resolved to:', realAppId);
 
-          const modifiedApp: GeneratedApp = {
-            id: realAppId,
-            name,
-            description: description || '',
-            config,
-            permissions: { domRead: true, domWrite: true, storage: true },
+          // Create a schema preview for the modification (user can review before applying)
+          const preview: SchemaPreview = {
+            config: config as CrudAppConfig,
+            refinementCount: 0,
+            existingAppId: realAppId, // Track that this is modifying an existing app
           };
+          console.log('[modifyApp] Created preview with existingAppId:', preview.existingAppId);
 
-          const appBlock = this.formatAppBlock(modifiedApp);
-          const responseContent = `I've updated the app. Here's the modified version:\n\n${appBlock}`;
+          // Store pending preview
+          this.pendingPreview = preview;
+          this.pendingPreviewMessageIndex = messageIndex;
+
+          const previewBlock = this.formatSchemaPreviewBlock(preview);
+          const responseContent = `Here's the proposed changes to your app. Review and click "Create App" to apply:\n\n${previewBlock}`;
 
           this.messages[messageIndex] = { role: "assistant", content: responseContent };
           this.sendMessagesToRenderer();
@@ -300,6 +320,14 @@ export class LLMClient {
           return;
         }
 
+        // Log tool calls and results
+        if (part.type === 'tool-call') {
+          console.log('[LLMClient] Tool call:', (part as any).toolName, (part as any).args);
+        }
+        if (part.type === 'tool-result') {
+          console.log('[LLMClient] Tool result:', (part as any).toolName, (part as any).result);
+        }
+
         if (part.type === 'text-delta') {
           const delta = (part as any).text ?? '';
           if (delta) {
@@ -323,7 +351,7 @@ export class LLMClient {
   }
 
   /**
-   * Handle app generation using the agent with tool calling
+   * Handle app generation - now generates a preview for user review
    */
   private async handleAppGeneration(request: ChatRequest): Promise<void> {
     if (!this.model) {
@@ -346,29 +374,26 @@ export class LLMClient {
     this.sendStreamChunk(request.messageId, { content: formatProgress(), isComplete: false });
 
     try {
-      // Use the agent to generate the app
-      const result = await generateApp({
+      progressSteps.push({ type: 'analyzing', message: 'Designing data structure...' });
+      this.messages[thinkingIndex] = { role: "assistant", content: formatProgress() };
+      this.sendMessagesToRenderer();
+
+      // Generate schema preview instead of full app
+      const result = await generateSchemaPreview({
         userRequest: request.message,
         model: this.model,
-        onProgress: (step) => {
-          progressSteps.push(step);
-          // Update the message with progress steps
-          this.messages[thinkingIndex] = {
-            role: "assistant",
-            content: formatProgress(),
-          };
-          this.sendMessagesToRenderer();
-          this.sendStreamChunk(request.messageId, { content: formatProgress(), isComplete: false });
-        },
       });
 
-      if (result.success && result.app) {
-        // Add done step
-        progressSteps.push({ type: 'done', message: 'App created successfully!' });
+      if (result.success && result.preview) {
+        progressSteps.push({ type: 'done', message: 'Schema ready for review!' });
 
-        // Format final message with progress + app block
-        const appBlock = this.formatAppBlock(result.app);
-        const finalContent = `${formatProgress()}\n\n${appBlock}`;
+        // Store the pending preview for later approval/refinement
+        this.pendingPreview = result.preview;
+        this.pendingPreviewMessageIndex = thinkingIndex;
+
+        // Format message with progress + schema-preview block
+        const previewBlock = this.formatSchemaPreviewBlock(result.preview);
+        const finalContent = `${formatProgress()}\n\n${previewBlock}`;
 
         this.messages[thinkingIndex] = {
           role: "assistant",
@@ -377,10 +402,9 @@ export class LLMClient {
         this.sendMessagesToRenderer();
         this.sendStreamChunk(request.messageId, { content: finalContent, isComplete: true });
       } else {
-        // Agent failed - show error
         progressSteps.push({ type: 'error', message: result.error || 'Unknown error' });
 
-        const errorMsg = `${formatProgress()}\n\nI couldn't create the app: ${result.error || 'Unknown error'}`;
+        const errorMsg = `${formatProgress()}\n\nI couldn't create the schema: ${result.error || 'Unknown error'}`;
         this.messages[thinkingIndex] = {
           role: "assistant",
           content: errorMsg,
@@ -394,11 +418,104 @@ export class LLMClient {
 
       this.messages[thinkingIndex] = {
         role: "assistant",
-        content: `${formatProgress()}\n\nError generating app: ${errorMsg}`,
+        content: `${formatProgress()}\n\nError generating schema: ${errorMsg}`,
       };
       this.sendMessagesToRenderer();
       this.sendStreamChunk(request.messageId, { content: `Error: ${errorMsg}`, isComplete: true });
     }
+  }
+
+  /**
+   * Format schema preview as a markdown block
+   */
+  private formatSchemaPreviewBlock(preview: SchemaPreview): string {
+    return `\`\`\`schema-preview
+${JSON.stringify(preview, null, 2)}
+\`\`\``;
+  }
+
+  /**
+   * Approve the pending schema preview and create the app
+   */
+  async approveSchemaPreview(): Promise<GeneratedApp | null> {
+    if (!this.pendingPreview) {
+      console.error('[LLMClient] No pending preview to approve');
+      return null;
+    }
+
+    console.log('[LLMClient] Approving preview, existingAppId:', this.pendingPreview.existingAppId);
+    const app = previewToApp(this.pendingPreview);
+    console.log('[LLMClient] Created app with id:', app.id);
+
+    // Update the message to show the final app instead of preview
+    if (this.pendingPreviewMessageIndex >= 0 && this.pendingPreviewMessageIndex < this.messages.length) {
+      const currentContent = this.messages[this.pendingPreviewMessageIndex].content as string;
+      // Replace schema-preview block with app block
+      const updatedContent = currentContent.replace(
+        /```schema-preview[\s\S]*?```/,
+        this.formatAppBlock(app)
+      );
+      this.messages[this.pendingPreviewMessageIndex] = {
+        role: "assistant",
+        content: updatedContent,
+      };
+      this.sendMessagesToRenderer();
+    }
+
+    // Clear pending state
+    this.pendingPreview = null;
+    this.pendingPreviewMessageIndex = -1;
+
+    return app;
+  }
+
+  /**
+   * Refine the pending schema preview with user feedback
+   */
+  async refineSchemaPreview(feedback: string): Promise<SchemaPreview | null> {
+    if (!this.pendingPreview || !this.model) {
+      console.error('[LLMClient] No pending preview or model not available');
+      return null;
+    }
+
+    try {
+      const result = await refineSchema({
+        currentConfig: this.pendingPreview.config,
+        feedback,
+        model: this.model,
+      });
+
+      if (result.success && result.preview) {
+        this.pendingPreview = result.preview;
+
+        // Update the message with new preview
+        if (this.pendingPreviewMessageIndex >= 0) {
+          const currentContent = this.messages[this.pendingPreviewMessageIndex].content as string;
+          const updatedContent = currentContent.replace(
+            /```schema-preview[\s\S]*?```/,
+            this.formatSchemaPreviewBlock(result.preview)
+          );
+          this.messages[this.pendingPreviewMessageIndex] = {
+            role: "assistant",
+            content: updatedContent,
+          };
+          this.sendMessagesToRenderer();
+        }
+
+        return result.preview;
+      }
+    } catch (error) {
+      console.error('[LLMClient] Error refining schema:', error);
+    }
+
+    return null;
+  }
+
+  /**
+   * Get the current pending preview (if any)
+   */
+  getPendingPreview(): SchemaPreview | null {
+    return this.pendingPreview;
   }
 
   /**

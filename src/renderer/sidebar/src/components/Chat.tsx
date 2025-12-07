@@ -8,6 +8,7 @@ import { useApps } from '../contexts/AppContext'
 import { parseAppFromMessage, hasAppBlock, hasIncompleteAppBlock, stripAppBlock } from '../lib/parseApp'
 import { AppCreationCard } from './AppCreationCard'
 import { AppProgressCard, parseProgressFromMessage, hasProgressBlock, stripProgressBlock } from './AppProgressCard'
+import { SchemaPreviewCard, parseSchemaPreviewFromMessage, hasSchemaPreviewBlock, stripSchemaPreviewBlock } from './SchemaPreviewCard'
 import { AppMentionPopup, extractMentionedApps } from './AppMentionPopup'
 import type { MiniApp } from '../lib/types'
 import { cn } from '@common/lib/utils'
@@ -126,18 +127,84 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
     content,
     isStreaming
 }) => {
+    const { saveApp, apps } = useApps()
+    const [isSchemaLoading, setIsSchemaLoading] = useState(false)
+
     const hasApp = hasAppBlock(content) || hasIncompleteAppBlock(content)
     const hasProgress = hasProgressBlock(content)
+    const hasSchemaPreview = hasSchemaPreviewBlock(content)
     const progressSteps = hasProgress ? parseProgressFromMessage(content) : null
+    const schemaPreview = hasSchemaPreview ? parseSchemaPreviewFromMessage(content) : null
     const isAppStreaming = hasIncompleteAppBlock(content)
 
-    // Strip both progress and app blocks from displayed text
+    // Strip progress, schema-preview, and app blocks from displayed text
     let strippedContent = content
     if (hasProgress) strippedContent = stripProgressBlock(strippedContent)
+    if (hasSchemaPreview) strippedContent = stripSchemaPreviewBlock(strippedContent)
     if (hasApp) strippedContent = stripAppBlock(strippedContent)
 
-    // Determine if progress is complete (has done/error or has app block)
-    const progressComplete = hasApp || progressSteps?.some(s => s.type === 'done' || s.type === 'error')
+    // Determine if progress is complete (has done/error, has app block, or has schema preview)
+    const progressComplete = hasApp || hasSchemaPreview || progressSteps?.some(s => s.type === 'done' || s.type === 'error')
+
+    // Handle schema approval
+    const handleApproveSchema = async () => {
+        setIsSchemaLoading(true)
+        try {
+            const result = await window.sidebarAPI.approveSchemaPreview()
+            console.log('[Chat] Approve result:', result)
+            console.log('[Chat] result.app.id:', result.app?.id)
+            if (result.success && result.app) {
+                // Check if this is modifying an existing app (has id from backend)
+                const existingApp = result.app.id ? apps.find(a => a.id === result.app.id) : null
+                console.log('[Chat] existingApp found:', existingApp?.id)
+
+                if (existingApp) {
+                    // Modifying existing app - preserve original metadata
+                    saveApp({
+                        ...result.app,
+                        id: existingApp.id,
+                        createdAt: existingApp.createdAt,
+                        permissions: existingApp.permissions,
+                        originUrl: existingApp.originUrl,
+                        faviconUrl: existingApp.faviconUrl,
+                        triggers: existingApp.triggers,
+                    })
+                } else {
+                    // Creating new app - generate id and add defaults
+                    const tabInfo = await window.sidebarAPI.getActiveTabInfo()
+                    const id = `app-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+                    saveApp({
+                        ...result.app,
+                        id,
+                        createdAt: Date.now(),
+                        permissions: {
+                            domRead: true,
+                            domWrite: true,
+                            storage: true,
+                        },
+                        originUrl: tabInfo?.url || undefined,
+                        faviconUrl: tabInfo?.faviconUrl || undefined,
+                    })
+                }
+            }
+        } catch (error) {
+            console.error('Error approving schema:', error)
+        } finally {
+            setIsSchemaLoading(false)
+        }
+    }
+
+    // Handle schema refinement
+    const handleRefineSchema = async (feedback: string) => {
+        setIsSchemaLoading(true)
+        try {
+            await window.sidebarAPI.refineSchemaPreview(feedback)
+        } catch (error) {
+            console.error('Error refining schema:', error)
+        } finally {
+            setIsSchemaLoading(false)
+        }
+    }
 
     return (
         <div className="relative w-full animate-fade-in">
@@ -147,6 +214,16 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
                     <AppProgressCard steps={progressSteps} isComplete={!!progressComplete} />
                 )}
 
+                {/* Show schema preview card if there's a schema-preview block */}
+                {hasSchemaPreview && schemaPreview && (
+                    <SchemaPreviewCard
+                        preview={schemaPreview}
+                        onApprove={handleApproveSchema}
+                        onRefine={handleRefineSchema}
+                        isLoading={isSchemaLoading}
+                    />
+                )}
+
                 {/* Show app creation card if there's an app block */}
                 {hasApp && (
                     <AppCreationCard content={content} isStreaming={isAppStreaming} />
@@ -154,7 +231,7 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
 
                 {/* Show remaining text content */}
                 {strippedContent && (
-                    isStreaming && !hasApp && !hasProgress ? (
+                    isStreaming && !hasApp && !hasProgress && !hasSchemaPreview ? (
                         <StreamingText content={strippedContent} />
                     ) : (
                         <Markdown content={strippedContent} />
