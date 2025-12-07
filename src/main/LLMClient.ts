@@ -16,6 +16,13 @@ import {
   type SchemaPreview,
   type CrudAppConfig,
 } from "./AppGeneratorAgent";
+import {
+  generateRecipePreview,
+  refineRecipe,
+  generateRecipeId,
+  type RecipePreview,
+  type RecipeConfig,
+} from "./RecipeGeneratorAgent";
 import { SYSTEM_PROMPTS, TOOL_DESCRIPTIONS, VISION_EXTRACT_PROMPT } from "./prompts";
 
 // Load environment variables from .env file
@@ -60,6 +67,10 @@ export class LLMClient {
   // Pending schema preview for iterative refinement
   private pendingPreview: SchemaPreview | null = null;
   private pendingPreviewMessageIndex: number = -1;
+
+  // Pending recipe preview for iterative refinement
+  private pendingRecipePreview: RecipePreview | null = null;
+  private pendingRecipePreviewMessageIndex: number = -1;
 
   constructor(webContents: WebContents) {
     this.webContents = webContents;
@@ -276,6 +287,30 @@ export class LLMClient {
 
           // Reset glow after showing preview
           await this.window?.activeTab?.setActivity('idle');
+
+          this.streamContext.handled = true;
+          return { success: true };
+        },
+      }),
+      createPageRecipe: tool({
+        description: TOOL_DESCRIPTIONS.createPageRecipe,
+        inputSchema: z.object({
+          userRequest: z.string().describe('Description of what the recipe should do'),
+        }),
+        execute: async ({ userRequest }) => {
+          if (!this.streamContext) return { error: 'No stream context' };
+
+          const { request, messageIndex } = this.streamContext;
+          const finalRequest = userRequest || request.message;
+
+          // Clear current message and start recipe generation
+          this.messages.splice(messageIndex, 1);
+          this.sendMessagesToRenderer();
+
+          await this.handleRecipeGeneration({
+            message: finalRequest,
+            messageId: request.messageId,
+          });
 
           this.streamContext.handled = true;
           return { success: true };
@@ -556,6 +591,191 @@ ${JSON.stringify(preview, null, 2)}
     return this.pendingPreview;
   }
 
+  // ==========================================================================
+  // Recipe Preview Methods
+  // ==========================================================================
+
+  /**
+   * Handle recipe generation - generates a preview for user review
+   */
+  private async handleRecipeGeneration(request: ChatRequest): Promise<void> {
+    if (!this.model) {
+      this.sendErrorMessage(request.messageId, "Cannot generate recipe: model not available");
+      return;
+    }
+
+    const progressSteps: ProgressStep[] = [];
+    const thinkingIndex = this.messages.length;
+    const formatProgress = () => `\`\`\`progress\n${JSON.stringify(progressSteps)}\n\`\`\``;
+
+    this.messages.push({
+      role: "assistant",
+      content: formatProgress(),
+    });
+    this.sendMessagesToRenderer();
+    this.sendStreamChunk(request.messageId, { content: formatProgress(), isComplete: false });
+
+    try {
+      await this.window?.activeTab?.setActivity('designing');
+
+      progressSteps.push({ type: 'analyzing', message: 'Designing page recipe...' });
+      this.messages[thinkingIndex] = { role: "assistant", content: formatProgress() };
+      this.sendMessagesToRenderer();
+
+      // Get current URL for context
+      const currentUrl = this.window?.activeTab?.url;
+
+      const result = await generateRecipePreview({
+        userRequest: request.message,
+        currentUrl,
+        model: this.model,
+      });
+
+      await this.window?.activeTab?.setActivity('idle');
+
+      if (result.success && result.preview) {
+        progressSteps.push({ type: 'done', message: 'Recipe ready for review!' });
+
+        this.pendingRecipePreview = result.preview;
+        this.pendingRecipePreviewMessageIndex = thinkingIndex;
+
+        const previewBlock = this.formatRecipePreviewBlock(result.preview);
+        const finalContent = `${formatProgress()}\n\n${previewBlock}`;
+
+        this.messages[thinkingIndex] = {
+          role: "assistant",
+          content: finalContent,
+        };
+        this.sendMessagesToRenderer();
+        this.sendStreamChunk(request.messageId, { content: finalContent, isComplete: true });
+      } else {
+        progressSteps.push({ type: 'error', message: result.error || 'Unknown error' });
+
+        const errorMsg = `${formatProgress()}\n\nI couldn't create the recipe: ${result.error || 'Unknown error'}`;
+        this.messages[thinkingIndex] = {
+          role: "assistant",
+          content: errorMsg,
+        };
+        this.sendMessagesToRenderer();
+        this.sendStreamChunk(request.messageId, { content: errorMsg, isComplete: true });
+      }
+    } catch (error) {
+      await this.window?.activeTab?.setActivity('idle');
+
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      progressSteps.push({ type: 'error', message: errorMsg });
+
+      this.messages[thinkingIndex] = {
+        role: "assistant",
+        content: `${formatProgress()}\n\nError generating recipe: ${errorMsg}`,
+      };
+      this.sendMessagesToRenderer();
+      this.sendStreamChunk(request.messageId, { content: `Error: ${errorMsg}`, isComplete: true });
+    }
+  }
+
+  /**
+   * Format recipe preview as a markdown block
+   */
+  private formatRecipePreviewBlock(preview: RecipePreview): string {
+    return `\`\`\`recipe-preview
+${JSON.stringify(preview, null, 2)}
+\`\`\``;
+  }
+
+  /**
+   * Approve the pending recipe preview and return the recipe config
+   */
+  async approveRecipePreview(): Promise<{ id: string; config: RecipeConfig } | null> {
+    if (!this.pendingRecipePreview) {
+      console.error('[LLMClient] No pending recipe preview to approve');
+      return null;
+    }
+
+    const id = this.pendingRecipePreview.existingRecipeId || generateRecipeId();
+    const config = this.pendingRecipePreview.config;
+
+    console.log('[LLMClient] Approving recipe preview, id:', id);
+
+    // Update the message to show success
+    if (this.pendingRecipePreviewMessageIndex >= 0 && this.pendingRecipePreviewMessageIndex < this.messages.length) {
+      const currentContent = this.messages[this.pendingRecipePreviewMessageIndex].content as string;
+      const updatedContent = currentContent.replace(
+        /```recipe-preview[\s\S]*?```/,
+        `\`\`\`recipe-created\n${JSON.stringify({ id, name: config.name }, null, 2)}\n\`\`\``
+      );
+      this.messages[this.pendingRecipePreviewMessageIndex] = {
+        role: "assistant",
+        content: updatedContent,
+      };
+      this.sendMessagesToRenderer();
+    }
+
+    // Clear pending state
+    this.pendingRecipePreview = null;
+    this.pendingRecipePreviewMessageIndex = -1;
+
+    return { id, config };
+  }
+
+  /**
+   * Refine the pending recipe preview with user feedback
+   */
+  async refineRecipePreview(feedback: string): Promise<RecipePreview | null> {
+    if (!this.pendingRecipePreview || !this.model) {
+      console.error('[LLMClient] No pending recipe preview or model not available');
+      return null;
+    }
+
+    try {
+      await this.window?.activeTab?.setActivity('designing');
+
+      const result = await refineRecipe({
+        currentConfig: this.pendingRecipePreview.config,
+        feedback,
+        model: this.model,
+      });
+
+      await this.window?.activeTab?.setActivity('idle');
+
+      if (result.success && result.preview) {
+        // Preserve the existingRecipeId if we're modifying a recipe
+        if (this.pendingRecipePreview?.existingRecipeId) {
+          result.preview.existingRecipeId = this.pendingRecipePreview.existingRecipeId;
+        }
+        this.pendingRecipePreview = result.preview;
+
+        // Update the message with new preview
+        if (this.pendingRecipePreviewMessageIndex >= 0) {
+          const currentContent = this.messages[this.pendingRecipePreviewMessageIndex].content as string;
+          const updatedContent = currentContent.replace(
+            /```recipe-preview[\s\S]*?```/,
+            this.formatRecipePreviewBlock(result.preview)
+          );
+          this.messages[this.pendingRecipePreviewMessageIndex] = {
+            role: "assistant",
+            content: updatedContent,
+          };
+          this.sendMessagesToRenderer();
+        }
+
+        return result.preview;
+      }
+    } catch (error) {
+      await this.window?.activeTab?.setActivity('idle');
+      console.error('[LLMClient] Error refining recipe:', error);
+    }
+
+    return null;
+  }
+
+  /**
+   * Get the current pending recipe preview (if any)
+   */
+  getPendingRecipePreview(): RecipePreview | null {
+    return this.pendingRecipePreview;
+  }
+
   /**
    * Format a generated app as a markdown code block
    */
@@ -587,39 +807,55 @@ ${JSON.stringify(app, null, 2)}
   async visionExtract(
     imageDataUrl: string,
     pageUrl: string,
-    schema: Record<string, { type: string; description?: string }>
+    schema: Record<string, { type: string; description?: string }>,
+    maxRetries = 3
   ): Promise<{ success?: boolean; data?: Record<string, unknown>; error?: string }> {
     if (!this.model) {
       return { error: "LLM service not configured" };
     }
 
-    try {
-      // Build Zod schema from user-provided schema definition
-      const zodSchema = this.buildZodSchema(schema);
+    const zodSchema = this.buildZodSchema(schema);
+    const schemaDescription = Object.entries(schema)
+      .map(([key, val]) => `- ${key}: ${val.description || val.type}`)
+      .join("\n");
 
-      const schemaDescription = Object.entries(schema)
-        .map(([key, val]) => `- ${key}: ${val.description || val.type}`)
-        .join("\n");
-
-      const result = await generateObject({
-        model: this.model,
-        schema: zodSchema,
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "image", image: imageDataUrl },
-              { type: "text", text: VISION_EXTRACT_PROMPT(pageUrl, schemaDescription) },
-            ],
-          },
+    const messages: CoreMessage[] = [
+      {
+        role: "user",
+        content: [
+          { type: "image", image: imageDataUrl },
+          { type: "text", text: VISION_EXTRACT_PROMPT(pageUrl, schemaDescription) },
         ],
-      });
+      },
+    ];
 
-      return { success: true, data: result.object as Record<string, unknown> };
-    } catch (error) {
-      console.error("[visionExtract] Error:", error);
-      return { error: error instanceof Error ? error.message : "Unknown error" };
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        const result = await generateObject({
+          model: this.model,
+          schema: zodSchema,
+          messages,
+        });
+        return { success: true, data: result.object as Record<string, unknown> };
+      } catch (error) {
+        if (error instanceof z.ZodError && attempt < maxRetries) {
+          console.error("[visionExtract] Zod validation error, retrying:", error.errors);
+          messages.push({
+            role: "user",
+            content: `The extracted data did not match the expected format. Errors: ${error.errors.map(e => e.message).join("; ")}. Please ensure the response adheres to the schema.`,
+          });
+          continue;
+        }
+
+        console.error("[visionExtract] Error:", error);
+        if (error instanceof z.ZodError) {
+          return { error: "Validation error: " + error.errors.map(e => e.message).join("; ") };
+        }
+        return { error: error instanceof Error ? error.message : "Unknown error" };
+      }
     }
+
+    return { error: "Max retries exceeded" };
   }
 
   /**
@@ -709,11 +945,7 @@ ${JSON.stringify(app, null, 2)}
     pageHtml: string | null,
     mentionedApps?: MentionedAppInfo[]
   ): string {
-    const parts: string[] = [
-      "You are a helpful AI assistant integrated into a web browser.",
-      "You can analyze and discuss web pages with the user.",
-      "The user's messages may include screenshots of the current page as the first image.",
-    ];
+    const parts: string[] = [SYSTEM_PROMPTS.BASE];
 
     if (url) {
       parts.push(`\nCurrent page URL: ${url}`);
@@ -729,7 +961,6 @@ ${JSON.stringify(app, null, 2)}
       parts.push(`\nPage HTML structure (use this to write accurate CSS selectors):\n${truncatedHtml}`);
     }
 
-    // Include mentioned apps context
     if (mentionedApps && mentionedApps.length > 0) {
       parts.push("\n## Mentioned Apps (user is asking about these)");
       for (const app of mentionedApps) {
@@ -740,18 +971,9 @@ ${JSON.stringify(app, null, 2)}
       parts.push("If the user wants to modify an app, use the modifyApp tool with the app's id and the updated config.");
     }
 
-    parts.push(
-      "\nPlease provide helpful, accurate, and contextual responses about the current webpage.",
-      "If the user asks about specific content, refer to the page content and/or screenshot provided."
-    );
-
-    parts.push(this.getToolInstructions());
+    parts.push(SYSTEM_PROMPTS.TOOL_INSTRUCTIONS);
 
     return parts.join("\n");
-  }
-
-  private getToolInstructions(): string {
-    return SYSTEM_PROMPTS.TOOL_INSTRUCTIONS;
   }
 
   private truncateText(text: string, maxLength: number): string {

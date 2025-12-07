@@ -28,13 +28,70 @@ export function patternToRegex(pattern: string): RegExp {
 }
 
 /**
+ * Normalize URL for matching - strips www. prefix and query strings for cleaner matching
+ */
+function normalizeUrlForMatching(url: string): string {
+  try {
+    const parsed = new URL(url)
+    // Remove www. prefix for more flexible matching
+    const hostname = parsed.hostname.replace(/^www\./, '')
+    // Keep the full path but optionally match with or without query string
+    return `${parsed.protocol}//${hostname}${parsed.pathname}`
+  } catch {
+    return url
+  }
+}
+
+/**
+ * Normalize pattern - expand to handle www. variants
+ */
+function normalizePattern(pattern: string): string {
+  // If pattern has explicit hostname (not starting with *://), add flexibility
+  // e.g., "*://linkedin.com/*" should also match "www.linkedin.com"
+  return pattern.replace(/\*:\/\/([^/]+)/, (match, host) => {
+    // If host doesn't start with * or www., make it match both
+    if (!host.startsWith('*') && !host.startsWith('www.')) {
+      return `*://(www\\.)?${host}`
+    }
+    return match
+  })
+}
+
+/**
  * Check if a URL matches a pattern
+ * Handles www. prefix automatically and supports query string matching
  */
 export function matchesPattern(url: string, pattern: string): boolean {
   try {
+    // Normalize URL - remove www. and use just the path
+    const normalizedUrl = normalizeUrlForMatching(url)
+
+    // Also try with the full URL including query string
+    const fullUrl = url
+
+    // Build regex from pattern
     const regex = patternToRegex(pattern)
-    return regex.test(url)
-  } catch {
+
+    // Build regex with www. flexibility
+    const patternWithWww = pattern.replace(
+      /\*:\/\/([a-zA-Z0-9][a-zA-Z0-9.-]*)/,
+      (_, host) => {
+        if (!host.startsWith('www.')) {
+          return `*://(www\\.)?${host}`
+        }
+        return `*://${host}`
+      }
+    )
+    const regexWithWww = patternToRegex(patternWithWww)
+
+    // Match against both normalized (no query string) and full URL
+    // Also try with www. variant
+    return regex.test(normalizedUrl) ||
+           regex.test(fullUrl) ||
+           regexWithWww.test(normalizedUrl) ||
+           regexWithWww.test(fullUrl)
+  } catch (e) {
+    console.warn('[urlMatcher] Pattern match error:', e)
     return false
   }
 }

@@ -24,6 +24,16 @@ Generated apps include:
 - Mention apps with @ to modify them
 - Apps run in sandboxed iframes for isolation
 
+### Page Recipes (WIP)
+
+> **Note:** This feature is experimental and untested.
+
+Create recipes that automatically analyze pages matching URL patterns:
+- "Create a recipe to summarize LinkedIn profiles"
+- "Analyze job postings for red flags"
+
+Recipes trigger on matching URLs and display insights in a floating widget.
+
 ### Browser Tools
 
 The AI can also:

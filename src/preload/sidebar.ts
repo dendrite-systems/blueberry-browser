@@ -33,6 +33,22 @@ const sidebarAPI = {
     electronAPI.ipcRenderer.invoke("refine-schema-preview", feedback),
   getPendingPreview: () => electronAPI.ipcRenderer.invoke("get-pending-preview"),
 
+  // Recipe preview actions (for iterative recipe creation)
+  approveRecipePreview: () => electronAPI.ipcRenderer.invoke("approve-recipe-preview"),
+  refineRecipePreview: (feedback: string) =>
+    electronAPI.ipcRenderer.invoke("refine-recipe-preview", feedback),
+  getPendingRecipePreview: () => electronAPI.ipcRenderer.invoke("get-pending-recipe-preview"),
+  executeRecipe: (recipe: any, cachedData?: Record<string, unknown>) =>
+    electronAPI.ipcRenderer.invoke("execute-recipe", recipe, cachedData),
+
+  onRecipeResult: (callback: (data: any) => void) => {
+    electronAPI.ipcRenderer.on("recipe-result", (_, data) => callback(data));
+  },
+
+  removeRecipeResultListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("recipe-result");
+  },
+
   onChatResponse: (callback: (data: ChatResponse) => void) => {
     electronAPI.ipcRenderer.on("chat-response", (_, data) => callback(data));
   },

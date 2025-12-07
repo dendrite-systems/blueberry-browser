@@ -105,6 +105,87 @@ interface NavigationEvent {
   tabId: string;
 }
 
+// Recipe types
+interface RecipePreview {
+  config: {
+    name: string;
+    description: string;
+    triggers: {
+      urlPatterns: string[];
+      autoRun: boolean;
+      debounceMs: number;
+    };
+    extraction: {
+      prompt: string;
+      /** @deprecated Use prompt-based extraction instead */
+      outputSchema?: Record<string, {
+        type: 'string' | 'number' | 'boolean' | 'array';
+        description: string;
+      }>;
+    };
+    display: {
+      position: 'top' | 'top-right' | 'bottom-right' | 'bottom-left';
+      /** @deprecated Template no longer used */
+      template?: string;
+    };
+  };
+  refinementCount: number;
+  existingRecipeId?: string;
+}
+
+interface ApproveRecipeResult {
+  success: boolean;
+  recipe?: {
+    id: string;
+    config: RecipePreview['config'];
+  };
+  error?: string;
+}
+
+interface RefineRecipeResult {
+  success: boolean;
+  preview?: RecipePreview;
+  error?: string;
+}
+
+interface RecipeResult {
+  recipeId: string;
+  url: string;
+  data: Record<string, unknown>;
+  timestamp: number;
+}
+
+interface PageRecipe {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: number;
+  triggers: {
+    urlPatterns: string[];
+    autoRun: boolean;
+    debounceMs: number;
+  };
+  extraction: {
+    prompt: string;
+    /** @deprecated Use prompt-based extraction instead */
+    outputSchema?: Record<string, {
+      type: 'string' | 'number' | 'boolean' | 'array';
+      description: string;
+    }>;
+  };
+  display: {
+    position: 'top' | 'top-right' | 'bottom-right' | 'bottom-left';
+    /** @deprecated Template no longer used */
+    template?: string;
+  };
+}
+
+interface ExecuteRecipeResult {
+  success: boolean;
+  result?: RecipeResult;
+  error?: string;
+}
+
 interface SidebarAPI {
   // Chat functionality
   sendChatMessage: (request: Partial<ChatRequest>) => Promise<void>;
@@ -119,6 +200,14 @@ interface SidebarAPI {
   approveSchemaPreview: () => Promise<ApproveSchemaResult>;
   refineSchemaPreview: (feedback: string) => Promise<RefineSchemaResult>;
   getPendingPreview: () => Promise<SchemaPreview | null>;
+
+  // Recipe preview actions (for iterative recipe creation)
+  approveRecipePreview: () => Promise<ApproveRecipeResult>;
+  refineRecipePreview: (feedback: string) => Promise<RefineRecipeResult>;
+  getPendingRecipePreview: () => Promise<RecipePreview | null>;
+  executeRecipe: (recipe: PageRecipe, cachedData?: Record<string, unknown>) => Promise<ExecuteRecipeResult>;
+  onRecipeResult: (callback: (data: RecipeResult) => void) => void;
+  removeRecipeResultListener: () => void;
 
   // Navigation events - for auto-activating apps
   onTabNavigated: (callback: (data: NavigationEvent) => void) => void;

@@ -1,12 +1,26 @@
 import { ipcMain, WebContents } from "electron";
 import type { Window } from "./Window";
+import { RecipeExecutor } from "./RecipeExecutor";
+import type { PageRecipe } from "../renderer/sidebar/src/lib/recipeTypes";
 
 export class EventManager {
   private mainWindow: Window;
+  private recipeExecutor: RecipeExecutor | null = null;
 
   constructor(mainWindow: Window) {
     this.mainWindow = mainWindow;
     this.setupEventHandlers();
+    this.initializeRecipeExecutor();
+  }
+
+  private initializeRecipeExecutor(): void {
+    const model = this.mainWindow.sidebar.client.getModel();
+    if (model) {
+      this.recipeExecutor = new RecipeExecutor(model);
+      console.log("[EventManager] RecipeExecutor initialized");
+    } else {
+      console.warn("[EventManager] Could not initialize RecipeExecutor - no model available");
+    }
   }
 
   private setupEventHandlers(): void {
@@ -194,6 +208,53 @@ export class EventManager {
 
     ipcMain.handle("get-pending-preview", () => {
       return this.mainWindow.sidebar.client.getPendingPreview();
+    });
+
+    // Recipe preview actions
+    ipcMain.handle("approve-recipe-preview", async () => {
+      const recipe = await this.mainWindow.sidebar.client.approveRecipePreview();
+      return recipe ? { success: true, recipe } : { success: false, error: "No pending preview" };
+    });
+
+    ipcMain.handle("refine-recipe-preview", async (_, feedback: string) => {
+      const preview = await this.mainWindow.sidebar.client.refineRecipePreview(feedback);
+      return preview ? { success: true, preview } : { success: false, error: "Failed to refine" };
+    });
+
+    ipcMain.handle("get-pending-recipe-preview", () => {
+      return this.mainWindow.sidebar.client.getPendingRecipePreview();
+    });
+
+    ipcMain.handle("execute-recipe", async (_, recipe: PageRecipe, cachedData?: Record<string, unknown>) => {
+      console.log("[EventManager] execute-recipe called for:", recipe.name, cachedData ? "(with cache)" : "(no cache)");
+
+      if (!this.recipeExecutor) {
+        // Try to initialize if not already done
+        this.initializeRecipeExecutor();
+        if (!this.recipeExecutor) {
+          return { success: false, error: "Recipe executor not available" };
+        }
+      }
+
+      const tab = this.mainWindow.activeTab;
+      if (!tab) {
+        return { success: false, error: "No active tab" };
+      }
+
+      try {
+        const result = await this.recipeExecutor.execute(recipe, tab, cachedData);
+
+        // Send result to sidebar
+        this.mainWindow.sidebar.view.webContents.send("recipe-result", result);
+
+        return { success: true, result };
+      } catch (error) {
+        console.error("[EventManager] Recipe execution failed:", error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : "Unknown error"
+        };
+      }
     });
 
     // Set activity glow on webview

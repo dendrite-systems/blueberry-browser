@@ -9,7 +9,9 @@ import { parseAppFromMessage, hasAppBlock, hasIncompleteAppBlock, stripAppBlock 
 import { AppCreationCard } from './AppCreationCard'
 import { AppProgressCard, parseProgressFromMessage, hasProgressBlock, stripProgressBlock } from './AppProgressCard'
 import { SchemaPreviewCard, parseSchemaPreviewFromMessage, hasSchemaPreviewBlock, stripSchemaPreviewBlock } from './SchemaPreviewCard'
+import { RecipePreviewCard, parseRecipePreviewFromMessage, hasRecipePreviewBlock, stripRecipePreviewBlock, hasRecipeCreatedBlock, stripRecipeCreatedBlock, parseRecipeCreatedFromMessage } from './RecipePreviewCard'
 import { AppMentionPopup, extractMentionedApps } from './AppMentionPopup'
+import { useRecipes } from '../contexts/RecipeContext'
 import type { MiniApp } from '../lib/types'
 import { cn } from '@common/lib/utils'
 import { Button } from '@common/components/Button'
@@ -128,23 +130,31 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
     isStreaming
 }) => {
     const { saveApp, apps } = useApps()
+    const { saveRecipe } = useRecipes()
     const [isSchemaLoading, setIsSchemaLoading] = useState(false)
+    const [isRecipeLoading, setIsRecipeLoading] = useState(false)
 
     const hasApp = hasAppBlock(content) || hasIncompleteAppBlock(content)
     const hasProgress = hasProgressBlock(content)
     const hasSchemaPreview = hasSchemaPreviewBlock(content)
+    const hasRecipePreview = hasRecipePreviewBlock(content)
+    const hasRecipeCreated = hasRecipeCreatedBlock(content)
     const progressSteps = hasProgress ? parseProgressFromMessage(content) : null
     const schemaPreview = hasSchemaPreview ? parseSchemaPreviewFromMessage(content) : null
+    const recipePreview = hasRecipePreview ? parseRecipePreviewFromMessage(content) : null
+    const recipeCreated = hasRecipeCreated ? parseRecipeCreatedFromMessage(content) : null
     const isAppStreaming = hasIncompleteAppBlock(content)
 
-    // Strip progress, schema-preview, and app blocks from displayed text
+    // Strip progress, schema-preview, recipe-preview, recipe-created, and app blocks from displayed text
     let strippedContent = content
     if (hasProgress) strippedContent = stripProgressBlock(strippedContent)
     if (hasSchemaPreview) strippedContent = stripSchemaPreviewBlock(strippedContent)
+    if (hasRecipePreview) strippedContent = stripRecipePreviewBlock(strippedContent)
+    if (hasRecipeCreated) strippedContent = stripRecipeCreatedBlock(strippedContent)
     if (hasApp) strippedContent = stripAppBlock(strippedContent)
 
-    // Determine if progress is complete (has done/error, has app block, or has schema preview)
-    const progressComplete = hasApp || hasSchemaPreview || progressSteps?.some(s => s.type === 'done' || s.type === 'error')
+    // Determine if progress is complete (has done/error, has app block, schema preview, or recipe preview)
+    const progressComplete = hasApp || hasSchemaPreview || hasRecipePreview || progressSteps?.some(s => s.type === 'done' || s.type === 'error')
 
     // Handle schema approval
     const handleApproveSchema = async () => {
@@ -208,6 +218,65 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
         }
     }
 
+    // Handle recipe approval
+    const handleApproveRecipe = async () => {
+        setIsRecipeLoading(true)
+        const log = (...args: unknown[]) => window.sidebarAPI?.debugLog('[Chat]', ...args)
+        try {
+            log('handleApproveRecipe called')
+            const result = await window.sidebarAPI.approveRecipePreview()
+            log('Recipe approve result:', result)
+            if (result.success && result.recipe) {
+                const newRecipe = {
+                    id: result.recipe.id,
+                    ...result.recipe.config,
+                    createdAt: Date.now(),
+                }
+                // Save the recipe
+                await saveRecipe(newRecipe)
+                log('Recipe saved:', newRecipe.name)
+
+                // Check if current URL matches and execute immediately
+                const currentUrl = await window.sidebarAPI.getCurrentUrl()
+                log('Current URL:', currentUrl)
+                if (currentUrl) {
+                    const urlPatterns = newRecipe.triggers?.urlPatterns || []
+                    log('URL patterns:', urlPatterns)
+                    const { matchesAnyPattern } = await import('../lib/urlMatcher')
+                    const matches = matchesAnyPattern(currentUrl, urlPatterns)
+                    log('URL matches patterns:', matches)
+                    if (matches) {
+                        log('Executing recipe...')
+                        // Execute directly with the recipe object since it might not be in the context yet
+                        const execResult = await window.sidebarAPI.executeRecipe(newRecipe)
+                        log('Execute result:', execResult)
+                    }
+                }
+            } else {
+                log('Approval failed or no recipe:', result)
+            }
+        } catch (error) {
+            log('Error approving recipe:', error)
+            console.error('Error approving recipe:', error)
+        } finally {
+            setIsRecipeLoading(false)
+        }
+    }
+
+    // Handle recipe refinement
+    const handleRefineRecipe = async (feedback: string) => {
+        console.log('[Chat] handleRefineRecipe called with feedback:', feedback)
+        setIsRecipeLoading(true)
+        try {
+            const result = await window.sidebarAPI.refineRecipePreview(feedback)
+            console.log('[Chat] Recipe refine result:', result)
+        } catch (error) {
+            console.error('Error refining recipe:', error)
+        } finally {
+            setIsRecipeLoading(false)
+        }
+    }
+
     return (
         <div className="relative w-full animate-fade-in">
             <div className="py-1">
@@ -226,6 +295,31 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
                     />
                 )}
 
+                {/* Show recipe preview card if there's a recipe-preview block */}
+                {hasRecipePreview && recipePreview && (
+                    <RecipePreviewCard
+                        preview={recipePreview}
+                        onApprove={handleApproveRecipe}
+                        onRefine={handleRefineRecipe}
+                        isLoading={isRecipeLoading}
+                    />
+                )}
+
+                {/* Show recipe created success card */}
+                {hasRecipeCreated && recipeCreated && (
+                    <div className="my-3 rounded-xl border border-green-500/30 bg-green-500/5 p-4">
+                        <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded-full bg-green-500/20 flex items-center justify-center">
+                                <span className="text-green-600 dark:text-green-400">✓</span>
+                            </div>
+                            <div>
+                                <p className="font-medium text-foreground">Recipe Created</p>
+                                <p className="text-sm text-muted-foreground">{recipeCreated.name} is now active and will run on matching pages.</p>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
                 {/* Show app creation card if there's an app block */}
                 {hasApp && (
                     <AppCreationCard content={content} isStreaming={isAppStreaming} />
@@ -233,7 +327,7 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
 
                 {/* Show remaining text content */}
                 {strippedContent && (
-                    isStreaming && !hasApp && !hasProgress && !hasSchemaPreview ? (
+                    isStreaming && !hasApp && !hasProgress && !hasSchemaPreview && !hasRecipePreview ? (
                         <StreamingText content={strippedContent} />
                     ) : (
                         <Markdown content={strippedContent} />
@@ -244,20 +338,13 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
     )
 }
 
-// Loading Indicator with spinning star
+// Loading Indicator with dancing dots
 const LoadingIndicator: React.FC = () => {
-    const [isVisible, setIsVisible] = useState(false)
-
-    useEffect(() => {
-        setIsVisible(true)
-    }, [])
-
     return (
-        <div className={cn(
-            "transition-transform duration-300 ease-in-out",
-            isVisible ? "scale-100" : "scale-0"
-        )}>
-            ...
+        <div className="flex items-center gap-1 py-2">
+            <span className="w-2 h-2 bg-primary/60 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+            <span className="w-2 h-2 bg-primary/60 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+            <span className="w-2 h-2 bg-primary/60 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
         </div>
     )
 }

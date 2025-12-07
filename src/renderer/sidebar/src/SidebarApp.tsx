@@ -2,6 +2,7 @@ import React, { useEffect } from 'react'
 import { ChatProvider } from './contexts/ChatContext'
 import { AppProvider, useApps } from './contexts/AppContext'
 import { ActivityProvider } from './contexts/ActivityContext'
+import { RecipeProvider } from './contexts/RecipeContext'
 import { Chat } from './components/Chat'
 import { AppShelf } from './components/AppShelf'
 import { AppContainer } from './components/AppContainer'
@@ -58,11 +59,13 @@ const SidebarContent: React.FC = () => {
 export const SidebarApp: React.FC = () => {
     return (
         <AppProvider>
-            <ChatProvider>
-                <ActivityProvider>
-                    <SidebarContent />
-                </ActivityProvider>
-            </ChatProvider>
+            <RecipeProvider>
+                <ChatProvider>
+                    <ActivityProvider>
+                        <SidebarContent />
+                    </ActivityProvider>
+                </ChatProvider>
+            </RecipeProvider>
         </AppProvider>
     )
 }
