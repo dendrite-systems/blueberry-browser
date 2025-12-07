@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react'
 import { ChatProvider } from './contexts/ChatContext'
 import { AppProvider, useApps } from './contexts/AppContext'
+import { ActivityProvider } from './contexts/ActivityContext'
 import { Chat } from './components/Chat'
 import { AppShelf } from './components/AppShelf'
 import { AppContainer } from './components/AppContainer'
@@ -58,7 +59,9 @@ export const SidebarApp: React.FC = () => {
     return (
         <AppProvider>
             <ChatProvider>
-                <SidebarContent />
+                <ActivityProvider>
+                    <SidebarContent />
+                </ActivityProvider>
             </ChatProvider>
         </AppProvider>
     )

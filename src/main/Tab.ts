@@ -1,6 +1,7 @@
 import { NativeImage, WebContentsView } from "electron";
 
 export type NavigationCallback = (url: string, tabId: string) => void;
+export type ActivityType = 'idle' | 'designing' | 'navigating';
 
 export class Tab {
   private webContentsView: WebContentsView;
@@ -10,6 +11,7 @@ export class Tab {
   private _isVisible: boolean = false;
   private _faviconUrl: string | null = null;
   private onNavigateCallback: NavigationCallback | null = null;
+  private _currentActivity: ActivityType = 'idle';
 
   constructor(id: string, url: string = "https://www.google.com") {
     this._id = id;
@@ -147,5 +149,38 @@ export class Tab {
 
   destroy(): void {
     this.webContentsView.webContents.close();
+  }
+
+  // Activity glow effect
+  async setActivity(activity: ActivityType): Promise<void> {
+    if (this._currentActivity === activity) return;
+    this._currentActivity = activity;
+
+    const glowStyles: Record<ActivityType, string> = {
+      idle: 'none',
+      designing: '0 0 0 4px rgba(99, 102, 241, 0.4) inset, 0 0 30px rgba(99, 102, 241, 0.2) inset',
+      navigating: '0 0 0 4px rgba(59, 130, 246, 0.4) inset, 0 0 30px rgba(59, 130, 246, 0.2) inset',
+    };
+
+    const css = `
+      html {
+        box-shadow: ${glowStyles[activity]} !important;
+        transition: box-shadow 0.3s ease-in-out !important;
+      }
+    `;
+
+    try {
+      // Remove previous style if exists, then add new one
+      await this.webContentsView.webContents.removeInsertedCSS('activity-glow').catch(() => {});
+      if (activity !== 'idle') {
+        await this.webContentsView.webContents.insertCSS(css, { cssOrigin: 'user' });
+      }
+    } catch (error) {
+      console.error('[Tab] Failed to set activity glow:', error);
+    }
+  }
+
+  get currentActivity(): ActivityType {
+    return this._currentActivity;
   }
 }

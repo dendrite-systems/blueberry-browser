@@ -163,7 +163,7 @@ export function buildAppHtml(app: MiniApp): string {
     /* Compiled Tailwind CSS from parent */
     ${compiledCss}
 
-    /* Base styles for iframe */
+    /* Base styles for iframe - mobile app style */
     html, body {
       height: 100%;
       overflow-x: hidden;
@@ -178,6 +178,34 @@ export function buildAppHtml(app: MiniApp): string {
 
     #app {
       min-height: 100%;
+      padding: 16px;
+    }
+
+    /* Mobile app style scrollbar */
+    ::-webkit-scrollbar {
+      width: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: hsl(var(--muted-foreground) / 0.3);
+      border-radius: 2px;
+    }
+
+    /* Modal slide-up animation */
+    @keyframes slide-up {
+      from {
+        opacity: 0;
+        transform: translateY(100%);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    .animate-slide-up {
+      animation: slide-up 0.3s ease-out;
     }
   </style>
 </head>

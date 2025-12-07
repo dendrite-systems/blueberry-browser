@@ -124,6 +124,10 @@ interface SidebarAPI {
   onTabNavigated: (callback: (data: NavigationEvent) => void) => void;
   removeTabNavigatedListener: () => void;
 
+  // Activity events - for UI glow effects
+  onActivityChange: (callback: (activity: 'idle' | 'designing' | 'navigating') => void) => void;
+  removeActivityChangeListener: () => void;
+
   // Page content access
   getPageContent: () => Promise<string | null>;
   getPageText: () => Promise<string | null>;

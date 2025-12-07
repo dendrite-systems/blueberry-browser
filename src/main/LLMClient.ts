@@ -201,9 +201,20 @@ export class LLMClient {
           }
           try {
             const finalUrl = url.startsWith('http') ? url : `https://${url}`;
+
+            // Show navigation glow on webview
+            await this.window.activeTab.setActivity('navigating');
+
             await this.window.activeTab.loadURL(finalUrl);
-            return { success: true, url: finalUrl };
+
+            // Reset activity after navigation completes
+            setTimeout(() => {
+              this.window?.activeTab?.setActivity('idle');
+            }, 1500);
+
+            return { success: true, url: finalUrl, message: `Navigating to ${finalUrl}` };
           } catch (error) {
+            this.window?.activeTab?.setActivity('idle');
             return { success: false, error: error instanceof Error ? error.message : 'Failed to navigate' };
           }
         },
@@ -374,6 +385,9 @@ export class LLMClient {
     this.sendStreamChunk(request.messageId, { content: formatProgress(), isComplete: false });
 
     try {
+      // Show designing glow on webview
+      await this.window?.activeTab?.setActivity('designing');
+
       progressSteps.push({ type: 'analyzing', message: 'Designing data structure...' });
       this.messages[thinkingIndex] = { role: "assistant", content: formatProgress() };
       this.sendMessagesToRenderer();
@@ -383,6 +397,9 @@ export class LLMClient {
         userRequest: request.message,
         model: this.model,
       });
+
+      // Reset glow when done
+      await this.window?.activeTab?.setActivity('idle');
 
       if (result.success && result.preview) {
         progressSteps.push({ type: 'done', message: 'Schema ready for review!' });
@@ -413,6 +430,9 @@ export class LLMClient {
         this.sendStreamChunk(request.messageId, { content: errorMsg, isComplete: true });
       }
     } catch (error) {
+      // Reset glow on error
+      await this.window?.activeTab?.setActivity('idle');
+
       const errorMsg = error instanceof Error ? error.message : 'Unknown error';
       progressSteps.push({ type: 'error', message: errorMsg });
 

@@ -60,6 +60,15 @@ const sidebarAPI = {
     electronAPI.ipcRenderer.removeAllListeners("tab-navigated");
   },
 
+  // Activity events - for UI glow effects
+  onActivityChange: (callback: (activity: 'idle' | 'designing' | 'navigating') => void) => {
+    electronAPI.ipcRenderer.on("activity-change", (_, activity) => callback(activity));
+  },
+
+  removeActivityChangeListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("activity-change");
+  },
+
   // Page content access
   getPageContent: () => electronAPI.ipcRenderer.invoke("get-page-content"),
   getPageText: () => electronAPI.ipcRenderer.invoke("get-page-text"),

@@ -99,7 +99,7 @@ export const AppContainer: React.FC = () => {
       {/* Content */}
       <div className="flex-1 overflow-hidden">
         {error ? (
-          <div className="p-4">
+          <div className="h-full p-3">
             <div className="flex items-start gap-3 p-3 bg-red-500/10 border border-red-500/20 rounded-lg">
               <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
               <div>
@@ -109,13 +109,15 @@ export const AppContainer: React.FC = () => {
             </div>
           </div>
         ) : (
-          <AppSandbox
-            key={appKey}
-            app={activeApp}
-            onOutput={handleOutput}
-            onError={handleError}
-            onReady={handleReady}
-          />
+          <div className="h-full overflow-hidden">
+            <AppSandbox
+              key={appKey}
+              app={activeApp}
+              onOutput={handleOutput}
+              onError={handleError}
+              onReady={handleReady}
+            />
+          </div>
         )}
       </div>
     </div>
