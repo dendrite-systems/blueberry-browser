@@ -190,7 +190,7 @@ export function buildAppHtml(app: MiniApp): string {
   </script>
 
   <script>
-    // CrudApp framework (compiled from TypeScript at build time)
+    // CrudApp framework (loaded as raw JS via Vite ?raw import)
     ${crudAppRuntimeCode}
   </script>
 
