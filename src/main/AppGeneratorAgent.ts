@@ -6,6 +6,7 @@
 import { generateObject } from 'ai';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
+import { CRUD_CONFIG_SYSTEM_PROMPT } from './prompts';
 
 // =============================================================================
 // Zod Schema for CrudAppConfig
@@ -85,30 +86,6 @@ interface GenerateAppResult {
   app?: GeneratedApp;
   error?: string;
 }
-
-// =============================================================================
-// System prompt for the LLM
-// =============================================================================
-
-const CRUD_CONFIG_SYSTEM_PROMPT = `You are an expert at designing data schemas for CRUD applications.
-Given a user request, generate a configuration for a data tracking app.
-
-Guidelines:
-- Use camelCase for field names (e.g., "dateApplied", "companyName")
-- Choose appropriate field types:
-  - text: Single line input (names, titles)
-  - textarea: Multi-line input (notes, descriptions)
-  - number: Numeric values (amounts, ratings 1-5)
-  - date: Dates (use defaultValue: "today" for auto-fill)
-  - select: Dropdown with options (status, category)
-  - checkbox: Boolean toggle
-  - url: Links
-  - email: Email addresses
-- Mark important fields as required
-- Include 4-6 meaningful fields, not too many
-- For status fields, include realistic options for the domain
-- Set sensible defaults (e.g., "today" for date fields, first option for selects)
-- Choose columns that give a good overview (3-5 columns)`;
 
 // =============================================================================
 // Main function

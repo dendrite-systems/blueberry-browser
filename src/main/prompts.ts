@@ -89,3 +89,26 @@ ${schemaDescription}
 
 Return ONLY a JSON object with the extracted values. If a field cannot be found, use null.
 Example: {"company": "Acme Inc", "position": "Software Engineer", "salary": null}`;
+
+/**
+ * System prompt for CRUD app config generation
+ */
+export const CRUD_CONFIG_SYSTEM_PROMPT = `You are an expert at designing data schemas for CRUD applications.
+Given a user request, generate a configuration for a data tracking app.
+
+Guidelines:
+- Use camelCase for field names (e.g., "dateApplied", "companyName")
+- Choose appropriate field types:
+  - text: Single line input (names, titles)
+  - textarea: Multi-line input (notes, descriptions)
+  - number: Numeric values (amounts, ratings 1-5)
+  - date: Dates (use defaultValue: "today" for auto-fill)
+  - select: Dropdown with options (status, category)
+  - checkbox: Boolean toggle
+  - url: Links
+  - email: Email addresses
+- Mark important fields as required
+- Include 4-6 meaningful fields, not too many
+- For status fields, include realistic options for the domain
+- Set sensible defaults (e.g., "today" for date fields, first option for selects)
+- Choose columns that give a good overview (3-5 columns)`;
