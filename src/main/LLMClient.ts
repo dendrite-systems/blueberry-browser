@@ -468,7 +468,8 @@ ${JSON.stringify(app, null, 2)}
   }
 
   /**
-   * Build a Zod schema from a simple schema definition
+   * Build a Zod schema from a simple schema definition.
+   * Uses preprocessing to coerce LLM responses (e.g., arrays to comma-separated strings).
    */
   private buildZodSchema(schema: Record<string, { type: string; description?: string }>): z.ZodObject<Record<string, z.ZodTypeAny>> {
     const shape: Record<string, z.ZodTypeAny> = {};
@@ -487,7 +488,17 @@ ${JSON.stringify(app, null, 2)}
           field = z.array(z.string()).nullable();
           break;
         default:
-          field = z.string().nullable();
+          // For string types, preprocess to handle LLM returning arrays
+          // (e.g., tags: ["a", "b"] → "a, b")
+          field = z.preprocess(
+            (val) => {
+              if (Array.isArray(val)) {
+                return val.join(", ");
+              }
+              return val;
+            },
+            z.string().nullable()
+          );
       }
 
       if (description) {
