@@ -87,6 +87,7 @@ export const SchemaPreviewCard: React.FC<SchemaPreviewCardProps> = ({
   const { config, refinementCount } = preview
 
   const handleRefine = () => {
+    console.log('[SchemaPreviewCard] handleRefine called, feedback:', feedback)
     if (feedback.trim()) {
       onRefine(feedback.trim())
       setFeedback('')

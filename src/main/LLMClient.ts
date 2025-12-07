@@ -248,6 +248,9 @@ export class LLMClient {
         execute: async ({ appId, config }) => {
           if (!this.streamContext) return { error: 'No stream context' };
 
+          // Show designing glow on webview
+          await this.window?.activeTab?.setActivity('designing');
+
           const { request, messageIndex } = this.streamContext;
           const realAppId = this.resolveAppId(appId, request.mentionedApps);
           console.log('[modifyApp] appId:', appId, 'resolved to:', realAppId);
@@ -265,11 +268,14 @@ export class LLMClient {
           this.pendingPreviewMessageIndex = messageIndex;
 
           const previewBlock = this.formatSchemaPreviewBlock(preview);
-          const responseContent = `Here's the proposed changes to your app. Review and click "Create App" to apply:\n\n${previewBlock}`;
+          const responseContent = `Here's the proposed changes to your app. Review and click "Create App" to apply, or provide feedback to refine:\n\n${previewBlock}`;
 
           this.messages[messageIndex] = { role: "assistant", content: responseContent };
           this.sendMessagesToRenderer();
           this.sendStreamChunk(request.messageId, { content: responseContent, isComplete: true });
+
+          // Reset glow after showing preview
+          await this.window?.activeTab?.setActivity('idle');
 
           this.streamContext.handled = true;
           return { success: true };
@@ -499,13 +505,23 @@ ${JSON.stringify(preview, null, 2)}
     }
 
     try {
+      // Show designing glow during refinement
+      await this.window?.activeTab?.setActivity('designing');
+
       const result = await refineSchema({
         currentConfig: this.pendingPreview.config,
         feedback,
         model: this.model,
       });
 
+      // Reset glow when done
+      await this.window?.activeTab?.setActivity('idle');
+
       if (result.success && result.preview) {
+        // Preserve the existingAppId if we're modifying an app
+        if (this.pendingPreview?.existingAppId) {
+          result.preview.existingAppId = this.pendingPreview.existingAppId;
+        }
         this.pendingPreview = result.preview;
 
         // Update the message with new preview
@@ -525,6 +541,8 @@ ${JSON.stringify(preview, null, 2)}
         return result.preview;
       }
     } catch (error) {
+      // Reset glow on error
+      await this.window?.activeTab?.setActivity('idle');
       console.error('[LLMClient] Error refining schema:', error);
     }
 

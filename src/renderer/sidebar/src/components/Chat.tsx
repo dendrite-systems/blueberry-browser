@@ -196,9 +196,11 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
 
     // Handle schema refinement
     const handleRefineSchema = async (feedback: string) => {
+        console.log('[Chat] handleRefineSchema called with feedback:', feedback)
         setIsSchemaLoading(true)
         try {
-            await window.sidebarAPI.refineSchemaPreview(feedback)
+            const result = await window.sidebarAPI.refineSchemaPreview(feedback)
+            console.log('[Chat] Refine result:', result)
         } catch (error) {
             console.error('Error refining schema:', error)
         } finally {

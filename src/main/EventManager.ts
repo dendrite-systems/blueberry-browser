@@ -195,6 +195,15 @@ export class EventManager {
     ipcMain.handle("get-pending-preview", () => {
       return this.mainWindow.sidebar.client.getPendingPreview();
     });
+
+    // Set activity glow on webview
+    ipcMain.handle("set-webview-activity", async (_, activity: 'idle' | 'designing' | 'navigating') => {
+      if (this.mainWindow.activeTab) {
+        await this.mainWindow.activeTab.setActivity(activity);
+        return true;
+      }
+      return false;
+    });
   }
 
   private handlePageContentEvents(): void {

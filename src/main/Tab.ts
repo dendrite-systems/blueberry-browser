@@ -12,6 +12,7 @@ export class Tab {
   private _faviconUrl: string | null = null;
   private onNavigateCallback: NavigationCallback | null = null;
   private _currentActivity: ActivityType = 'idle';
+  private _activityCssKey: string | null = null;
 
   constructor(id: string, url: string = "https://www.google.com") {
     this._id = id;
@@ -170,10 +171,15 @@ export class Tab {
     `;
 
     try {
-      // Remove previous style if exists, then add new one
-      await this.webContentsView.webContents.removeInsertedCSS('activity-glow').catch(() => {});
+      // Remove previous style if exists
+      if (this._activityCssKey) {
+        await this.webContentsView.webContents.removeInsertedCSS(this._activityCssKey).catch(() => {});
+        this._activityCssKey = null;
+      }
+      // Add new style if not idle
       if (activity !== 'idle') {
-        await this.webContentsView.webContents.insertCSS(css, { cssOrigin: 'user' });
+        this._activityCssKey = await this.webContentsView.webContents.insertCSS(css, { cssOrigin: 'user' });
+        console.log('[Tab] Activity glow set:', activity, 'key:', this._activityCssKey);
       }
     } catch (error) {
       console.error('[Tab] Failed to set activity glow:', error);
