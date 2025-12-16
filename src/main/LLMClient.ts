@@ -5,6 +5,7 @@ import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
+import { LangChainAgentOrchestrator } from "./agent/LangChainAgentOrchestrator";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -22,12 +23,13 @@ interface StreamChunk {
 type LLMProvider = "openai" | "anthropic";
 
 const DEFAULT_MODELS: Record<LLMProvider, string> = {
-  openai: "gpt-4o-mini",
+  openai: "gpt-5-nano-2025-08-07",
   anthropic: "claude-3-5-sonnet-20241022",
 };
 
 const MAX_CONTEXT_LENGTH = 4000;
-const DEFAULT_TEMPERATURE = 0.7;
+// Temperature is not supported for reasoning models like gpt-5-nano-2025-08-07
+// const DEFAULT_TEMPERATURE = 0.7;
 
 export class LLMClient {
   private readonly webContents: WebContents;
@@ -36,6 +38,9 @@ export class LLMClient {
   private readonly modelName: string;
   private readonly model: LanguageModel | null;
   private messages: CoreMessage[] = [];
+  private agentOrchestrator: LangChainAgentOrchestrator | null = null;
+  private agentMode: boolean = false;
+  private currentAbortController: AbortController | null = null;
 
   constructor(webContents: WebContents) {
     this.webContents = webContents;
@@ -49,6 +54,16 @@ export class LLMClient {
   // Set the window reference after construction to avoid circular dependencies
   setWindow(window: Window): void {
     this.window = window;
+    // Initialize LangChain agent orchestrator when window is available
+    if (!this.agentOrchestrator) {
+      this.agentOrchestrator = new LangChainAgentOrchestrator(this.webContents, window);
+    }
+    // Enable agent mode by default
+    this.agentMode = true;
+  }
+
+  setAgentMode(enabled: boolean): void {
+    this.agentMode = enabled;
   }
 
   private getProvider(): LLMProvider {
@@ -86,6 +101,20 @@ export class LLMClient {
     }
   }
 
+  // Temperature not supported for reasoning models like gpt-5-nano-2025-08-07
+  // private isReasoningModel(): boolean {
+  //   // Reasoning models don't support temperature parameter
+  //   const reasoningModelPatterns = [
+  //     /^o1/i,
+  //     /^o3/i,
+  //     /reasoning/i,
+  //     /^gpt-5/i, // gpt-5 models are reasoning models
+  //     /^gpt-4o-reasoning/i
+  //   ];
+  //   
+  //   return reasoningModelPatterns.some(pattern => pattern.test(this.modelName));
+  // }
+
   private logInitializationStatus(): void {
     if (this.model) {
       console.log(
@@ -102,7 +131,43 @@ export class LLMClient {
   }
 
   async sendChatMessage(request: ChatRequest): Promise<void> {
+    console.log(`📨 [LLMClient] sendChatMessage called:`, {
+      messageId: request.messageId,
+      messageLength: request.message.length,
+      agentMode: this.agentMode,
+      hasOrchestrator: !!this.agentOrchestrator,
+      hasModel: !!this.model,
+    });
+
     try {
+      // Abort any existing request
+      this.abortCurrentRequest();
+
+      // Create new abort controller for this request
+      this.currentAbortController = new AbortController();
+      console.log(`🔄 [LLMClient] Starting new request (${request.messageId}), created abort controller`);
+
+      // Add user message to conversation history (for both modes)
+      const userMessage: CoreMessage = {
+        role: "user",
+        content: request.message,
+      };
+      this.messages.push(userMessage);
+      this.sendMessagesToRenderer();
+      console.log(`💬 [LLMClient] Added user message to history, total messages: ${this.messages.length}`);
+
+      // Check if agent mode is enabled
+      if (this.agentMode && this.agentOrchestrator) {
+        console.log(`🤖 [LLMClient] Using agent mode, delegating to orchestrator`);
+        // Use agent orchestrator for agent mode
+        await this.agentOrchestrator.processRequest(request.message, request.messageId, this.currentAbortController.signal);
+        console.log(`✅ [LLMClient] Agent orchestrator completed`);
+        return;
+      }
+
+      console.log(`💬 [LLMClient] Using regular chat mode`);
+
+      // Regular chat mode (existing behavior)
       // Get screenshot from active tab if available
       let screenshot: string | null = null;
       if (this.window) {
@@ -134,16 +199,16 @@ export class LLMClient {
         text: request.message,
       });
 
-      // Create user message in CoreMessage format
-      const userMessage: CoreMessage = {
-        role: "user",
-        content: userContent.length === 1 ? request.message : userContent,
-      };
-      
-      this.messages.push(userMessage);
-
-      // Send updated messages to renderer
-      this.sendMessagesToRenderer();
+      // Create user message in CoreMessage format (already added above in agent mode check)
+      if (!this.agentMode) {
+        const userMessage: CoreMessage = {
+          role: "user",
+          content: userContent.length === 1 ? request.message : userContent,
+        };
+        
+        this.messages.push(userMessage);
+        this.sendMessagesToRenderer();
+      }
 
       if (!this.model) {
         this.sendErrorMessage(
@@ -154,10 +219,33 @@ export class LLMClient {
       }
 
       const messages = await this.prepareMessagesWithContext(request);
+      console.log(`📝 [LLMClient] Prepared ${messages.length} messages for streaming`);
       await this.streamResponse(messages, request.messageId);
-    } catch (error) {
+      console.log(`✅ [LLMClient] Stream response completed`);
+    } catch (error: any) {
+      // Check if error is due to abort
+      if (error?.name === 'AbortError' || error?.message?.includes('abort')) {
+        console.log(`⏹️ [LLMClient] Request aborted (${request.messageId})`);
+        this.sendErrorMessage(request.messageId, "Request cancelled by user");
+        return;
+      }
       console.error("Error in LLM request:", error);
       this.handleStreamError(error, request.messageId);
+    } finally {
+      // Clear abort controller when done
+      this.currentAbortController = null;
+    }
+  }
+
+  abortCurrentRequest(): void {
+    if (this.currentAbortController) {
+      console.log("⏹️ [LLMClient] Aborting current request");
+      this.currentAbortController.abort();
+      this.currentAbortController = null;
+    }
+    // Also abort agent orchestrator if active
+    if (this.agentOrchestrator) {
+      this.agentOrchestrator.abortCurrentRequest();
     }
   }
 
@@ -239,13 +327,19 @@ export class LLMClient {
     }
 
     try {
-      const result = await streamText({
+      const streamOptions: any = {
         model: this.model,
         messages,
-        temperature: DEFAULT_TEMPERATURE,
         maxRetries: 3,
-        abortSignal: undefined, // Could add abort controller for cancellation
-      });
+        abortSignal: this.currentAbortController?.signal,
+      };
+      
+      // Temperature not supported for reasoning models like gpt-5-nano-2025-08-07
+      // if (!this.isReasoningModel()) {
+      //   streamOptions.temperature = DEFAULT_TEMPERATURE;
+      // }
+      
+      const result = await streamText(streamOptions);
 
       await this.processStream(result.textStream, messageId);
     } catch (error) {
