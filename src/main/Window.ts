@@ -107,6 +107,7 @@ export class Window {
 
     // Store the tab
     this.tabsMap.set(tabId, tab);
+    this.setupTabStateListeners(tab);
 
     // If this is the first tab, make it active
     if (this.tabsMap.size === 1) {
@@ -114,6 +115,7 @@ export class Window {
     } else {
       // Hide the tab initially if it's not the first one
       tab.hide();
+      this.emitTabsUpdated();
     }
 
     return tab;
@@ -148,6 +150,8 @@ export class Window {
       this._baseWindow.close();
     }
 
+    this.emitTabsUpdated();
+
     return true;
   }
 
@@ -171,8 +175,43 @@ export class Window {
 
     // Update the window title to match the tab title
     this._baseWindow.setTitle(tab.title || "Blueberry Browser");
+    this.emitTabsUpdated();
 
     return true;
+  }
+
+  private setupTabStateListeners(tab: Tab): void {
+    const notify = () => this.emitTabsUpdated();
+    tab.webContents.on("page-title-updated", notify);
+    tab.webContents.on("did-navigate", notify);
+    tab.webContents.on("did-navigate-in-page", notify);
+    tab.webContents.on("did-finish-load", notify);
+  }
+
+  private emitTabsUpdated(): void {
+    try {
+      this._topBar.view.webContents.send(
+        "tabs-updated",
+        this.getTabsSnapshot(),
+      );
+    } catch (error) {
+      console.error("Failed to emit tabs-updated event:", error);
+    }
+  }
+
+  private getTabsSnapshot(): Array<{
+    id: string;
+    title: string;
+    url: string;
+    isActive: boolean;
+  }> {
+    const activeTabId = this.activeTab?.id;
+    return this.allTabs.map((tab) => ({
+      id: tab.id,
+      title: tab.title,
+      url: tab.url,
+      isActive: activeTabId === tab.id,
+    }));
   }
 
   getTab(tabId: string): Tab | null {

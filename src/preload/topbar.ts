@@ -29,8 +29,35 @@ const topBarAPI = {
     electronAPI.ipcRenderer.invoke("tab-run-js", tabId, code),
 
   // Sidebar
-  toggleSidebar: () =>
-    electronAPI.ipcRenderer.invoke("toggle-sidebar"),
+  toggleSidebar: () => electronAPI.ipcRenderer.invoke("toggle-sidebar"),
+
+  // Events
+  onTabsUpdated: (
+    callback: (
+      tabs: Array<{
+        id: string;
+        title: string;
+        url: string;
+        isActive: boolean;
+      }>,
+    ) => void,
+  ) => {
+    const handler = (
+      _event: unknown,
+      tabs: Array<{
+        id: string;
+        title: string;
+        url: string;
+        isActive: boolean;
+      }>,
+    ) => {
+      callback(tabs);
+    };
+    electronAPI.ipcRenderer.on("tabs-updated", handler);
+    return () => {
+      electronAPI.ipcRenderer.removeListener("tabs-updated", handler);
+    };
+  },
 };
 
 // Use `contextBridge` APIs to expose Electron APIs to
@@ -49,4 +76,3 @@ if (process.contextIsolated) {
   // @ts-ignore (define in dts)
   window.topBarAPI = topBarAPI;
 }
-
