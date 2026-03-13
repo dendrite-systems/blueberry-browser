@@ -1,5 +1,6 @@
-import { contextBridge } from "electron";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { electronAPI } from "@electron-toolkit/preload";
+import { contextBridge } from "electron";
 
 interface ChatRequest {
   message: string;
@@ -33,7 +34,7 @@ const sidebarAPI = {
 
   onMessagesUpdated: (callback: (messages: any[]) => void) => {
     electronAPI.ipcRenderer.on("chat-messages-updated", (_, messages) =>
-      callback(messages)
+      callback(messages),
     );
   },
 
@@ -52,6 +53,51 @@ const sidebarAPI = {
 
   // Tab information
   getActiveTabInfo: () => electronAPI.ipcRenderer.invoke("get-active-tab-info"),
+
+  // Agent plan and step updates
+  onAgentPlan: (callback: (plan: any[]) => void) => {
+    electronAPI.ipcRenderer.on("agent-plan", (_, plan) => callback(plan));
+  },
+
+  onAgentStepUpdate: (callback: (update: any) => void) => {
+    electronAPI.ipcRenderer.on("agent-step-update", (_, update) =>
+      callback(update),
+    );
+  },
+
+  removeAgentPlanListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("agent-plan");
+  },
+
+  removeAgentStepUpdateListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("agent-step-update");
+  },
+
+  getAgentRuns: () => electronAPI.ipcRenderer.invoke("sidebar-get-agent-runs"),
+
+  approveAgentJob: (jobId: string) =>
+    electronAPI.ipcRenderer.invoke("sidebar-approve-agent-job", jobId),
+
+  declineAgentJob: (jobId: string) =>
+    electronAPI.ipcRenderer.invoke("sidebar-decline-agent-job", jobId),
+
+  onAgentJobsUpdated: (callback: (jobs: any[]) => void) => {
+    electronAPI.ipcRenderer.on("agent-jobs-updated", (_, jobs) =>
+      callback(jobs),
+    );
+  },
+  removeAgentJobsUpdatedListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("agent-jobs-updated");
+  },
+
+  onAgentRunsUpdated: (callback: (runs: any[]) => void) => {
+    electronAPI.ipcRenderer.on("agent-runs-updated", (_, runs) =>
+      callback(runs),
+    );
+  },
+  removeAgentRunsUpdatedListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("agent-runs-updated");
+  },
 };
 
 // Use `contextBridge` APIs to expose Electron APIs to

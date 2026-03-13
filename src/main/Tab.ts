@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { NativeImage, WebContentsView } from "electron";
 
 export class Tab {
@@ -21,6 +22,8 @@ export class Tab {
         webSecurity: true,
       },
     });
+
+    this.webContents.openDevTools({ mode: "detach" });
 
     // Set up event listeners
     this.setupEventListeners();
@@ -90,11 +93,15 @@ export class Tab {
   }
 
   async getTabHtml(): Promise<string> {
-    return await this.runJs("return document.documentElement.outerHTML");
+    return await this.runJs(
+      "(() => {return document.documentElement.outerHTML})()",
+    );
   }
 
   async getTabText(): Promise<string> {
-    return await this.runJs("return document.documentElement.innerText");
+    return await this.runJs(
+      "(() => {return document.documentElement.innerText})()",
+    );
   }
 
   loadURL(url: string): Promise<void> {

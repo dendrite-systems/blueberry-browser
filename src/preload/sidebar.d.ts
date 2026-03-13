@@ -1,12 +1,13 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ElectronAPI } from "@electron-toolkit/preload";
+import {
+  AgentJob,
+  AgentStep,
+} from "src/renderer/sidebar/src/contexts/ChatContext";
 
 interface ChatRequest {
   message: string;
-  context: {
-    url: string | null;
-    content: string | null;
-    text: string | null;
-  };
+  context?: { url: string | null; content: string | null; text: string | null };
   messageId: string;
 }
 
@@ -24,18 +25,37 @@ interface TabInfo {
 }
 
 interface SidebarAPI {
-  // Chat functionality
   sendChatMessage: (request: ChatRequest) => Promise<void>;
   onChatResponse: (callback: (data: ChatResponse) => void) => void;
   removeChatResponseListener: () => void;
 
-  // Page content access
+  getMessages: () => Promise<any[]>;
+  clearChat: () => Promise<void>;
+
   getPageContent: () => Promise<string | null>;
   getPageText: () => Promise<string | null>;
   getCurrentUrl: () => Promise<string | null>;
 
-  // Tab information
+  onMessagesUpdated: (callback: (messages: any[]) => void) => void;
+  removeMessagesUpdatedListener: () => void;
+
   getActiveTabInfo: () => Promise<TabInfo | null>;
+
+  // Agent jobs (replaces runs)
+  onAgentJobsUpdated: (callback: (jobs: AgentJob[]) => void) => void;
+  removeAgentJobsUpdatedListener: () => void;
+
+  onAgentStepUpdate: (callback: (step: AgentStep) => void) => void;
+  removeAgentStepUpdateListener: () => void;
+
+  // Legacy
+  onAgentPlan: (listener: (steps: AgentStep[]) => void) => void;
+  removeAgentPlanListener: () => void;
+  getAgentRuns: () => Promise<any[]>;
+  approveAgentJob: (jobId: string) => Promise<boolean>;
+  declineAgentJob: (jobId: string) => Promise<boolean>;
+  onAgentRunsUpdated: (callback: (runs: any[]) => void) => void;
+  removeAgentRunsUpdatedListener: () => void;
 }
 
 declare global {
@@ -44,4 +64,3 @@ declare global {
     sidebarAPI: SidebarAPI;
   }
 }
-

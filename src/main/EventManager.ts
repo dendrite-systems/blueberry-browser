@@ -120,7 +120,7 @@ export class EventManager {
       const tab = this.mainWindow.getTab(tabId);
       if (tab) {
         const image = await tab.screenshot();
-        return image.toDataURL();
+        return image.toBitmap();
       }
       return null;
     });
@@ -172,6 +172,19 @@ export class EventManager {
     // Get messages
     ipcMain.handle("sidebar-get-messages", () => {
       return this.mainWindow.sidebar.client.getMessages();
+    });
+
+    // Get agent runs (persistent history)
+    ipcMain.handle("sidebar-get-agent-runs", () => {
+      return this.mainWindow.sidebar.client.getAgentRuns();
+    });
+
+    ipcMain.handle("sidebar-approve-agent-job", (_, jobId: string) => {
+      return this.mainWindow.sidebar.client.approveJob(jobId);
+    });
+
+    ipcMain.handle("sidebar-decline-agent-job", (_, jobId: string) => {
+      return this.mainWindow.sidebar.client.declineJob(jobId);
     });
   }
 
@@ -228,7 +241,7 @@ export class EventManager {
     if (this.mainWindow.topBar.view.webContents !== sender) {
       this.mainWindow.topBar.view.webContents.send(
         "dark-mode-updated",
-        isDarkMode
+        isDarkMode,
       );
     }
 
@@ -236,7 +249,7 @@ export class EventManager {
     if (this.mainWindow.sidebar.view.webContents !== sender) {
       this.mainWindow.sidebar.view.webContents.send(
         "dark-mode-updated",
-        isDarkMode
+        isDarkMode,
       );
     }
 
@@ -247,7 +260,6 @@ export class EventManager {
       }
     });
   }
-
   // Clean up event listeners
   public cleanup(): void {
     ipcMain.removeAllListeners();
