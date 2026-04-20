@@ -1,25 +1,75 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import SandboxWorker from '../workers/sandbox.worker?worker'
 
 interface Message {
     id: string
     role: 'user' | 'assistant'
     content: string
     timestamp: number
-    isStreaming?: boolean
+}
+
+interface WorkspaceEvent {
+    id: string
+    type: 'status' | 'tool_start' | 'tool_result' | 'artifact' | 'final' | 'error'
+    label: string
+    detail?: string
+    timestamp: number
+}
+
+interface WorkspaceArtifact {
+    id: string
+    kind: 'text' | 'json' | 'csv'
+    title: string
+    content: string
+}
+
+interface WorkspaceAttachment {
+    id: string
+    name: string
+    path: string
+    mimeType: string
+    content: string
+    size: number
+}
+
+interface ChatState {
+    messages: any[]
+    events: WorkspaceEvent[]
+    artifacts: WorkspaceArtifact[]
+    attachments: WorkspaceAttachment[]
+}
+
+interface SandboxInput {
+    code: string | null
+    userRequest: string
+    pageUrl: string | null
+    pageText: string | null
+    pageHtml: string | null
+    extractedData: Record<string, unknown>
+    pastedText: string | null
+    attachments: Array<{
+        name: string
+        mimeType: string
+        content: string
+        size: number
+    }>
+}
+
+interface SandboxExecutionResult {
+    logs: string[]
+    result: unknown
+    error: string | null
 }
 
 interface ChatContextType {
     messages: Message[]
+    events: WorkspaceEvent[]
+    artifacts: WorkspaceArtifact[]
+    attachments: WorkspaceAttachment[]
     isLoading: boolean
-
-    // Chat actions
     sendMessage: (content: string) => Promise<void>
-    clearChat: () => void
-
-    // Page content access
-    getPageContent: () => Promise<string | null>
-    getPageText: () => Promise<string | null>
-    getCurrentUrl: () => Promise<string | null>
+    clearChat: () => Promise<void>
+    selectFiles: () => Promise<void>
 }
 
 const ChatContext = createContext<ChatContextType | null>(null)
@@ -32,51 +82,61 @@ export const useChat = () => {
     return context
 }
 
+const toUiMessages = (rawMessages: any[]): Message[] =>
+    rawMessages.map((msg: any, index: number) => ({
+        id: `msg-${index}`,
+        role: msg.role,
+        content: typeof msg.content === 'string'
+            ? msg.content
+            : msg.content.find((part: any) => part.type === 'text')?.text || '',
+        timestamp: Date.now() + index,
+    }))
+
 export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [messages, setMessages] = useState<Message[]>([])
+    const [events, setEvents] = useState<WorkspaceEvent[]>([])
+    const [artifacts, setArtifacts] = useState<WorkspaceArtifact[]>([])
+    const [attachments, setAttachments] = useState<WorkspaceAttachment[]>([])
     const [isLoading, setIsLoading] = useState(false)
 
-    // Load initial messages from main process
+    const applyState = useCallback((state: ChatState) => {
+        setMessages(toUiMessages(state.messages || []))
+        setEvents(state.events || [])
+        setArtifacts(state.artifacts || [])
+        setAttachments(state.attachments || [])
+    }, [])
+
     useEffect(() => {
         const loadMessages = async () => {
             try {
-                const storedMessages = await window.sidebarAPI.getMessages()
-                if (storedMessages && storedMessages.length > 0) {
-                    // Convert CoreMessage format to our frontend Message format
-                    const convertedMessages = storedMessages.map((msg: any, index: number) => ({
-                        id: `msg-${index}`,
-                        role: msg.role,
-                        content: typeof msg.content === 'string' 
-                            ? msg.content 
-                            : msg.content.find((p: any) => p.type === 'text')?.text || '',
-                        timestamp: Date.now(),
-                        isStreaming: false
-                    }))
-                    setMessages(convertedMessages)
-                }
+                const snapshot = await window.sidebarAPI.getMessages()
+                applyState(snapshot)
             } catch (error) {
-                console.error('Failed to load messages:', error)
+                console.error('Failed to load workspace state:', error)
             }
         }
+
         loadMessages()
-    }, [])
+    }, [applyState])
 
     const sendMessage = useCallback(async (content: string) => {
         setIsLoading(true)
 
         try {
             const messageId = Date.now().toString()
-
-            // Send message to main process (which will handle context)
-            await window.sidebarAPI.sendChatMessage({
+            const start = await window.sidebarAPI.beginChatMessage({
                 message: content,
-                messageId: messageId
+                messageId
             })
 
-            // Messages will be updated via the chat-messages-updated event
+            if (start.shouldRunSandbox && start.sandboxInput) {
+                const sandboxResult = await runSandbox(start.sandboxInput)
+                await window.sidebarAPI.applySandboxResult(sandboxResult)
+            }
+
+            await window.sidebarAPI.completeChatMessage(messageId)
         } catch (error) {
             console.error('Failed to send message:', error)
-        } finally {
             setIsLoading(false)
         }
     }, [])
@@ -84,80 +144,49 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const clearChat = useCallback(async () => {
         try {
             await window.sidebarAPI.clearChat()
-            setMessages([])
+            setIsLoading(false)
         } catch (error) {
             console.error('Failed to clear chat:', error)
         }
     }, [])
 
-    const getPageContent = useCallback(async () => {
+    const selectFiles = useCallback(async () => {
         try {
-            return await window.sidebarAPI.getPageContent()
+            await window.sidebarAPI.selectFiles()
         } catch (error) {
-            console.error('Failed to get page content:', error)
-            return null
+            console.error('Failed to select files:', error)
         }
     }, [])
 
-    const getPageText = useCallback(async () => {
-        try {
-            return await window.sidebarAPI.getPageText()
-        } catch (error) {
-            console.error('Failed to get page text:', error)
-            return null
-        }
-    }, [])
-
-    const getCurrentUrl = useCallback(async () => {
-        try {
-            return await window.sidebarAPI.getCurrentUrl()
-        } catch (error) {
-            console.error('Failed to get current URL:', error)
-            return null
-        }
-    }, [])
-
-    // Set up message listeners
     useEffect(() => {
-        // Listen for streaming response updates
-        const handleChatResponse = (data: { messageId: string; content: string; isComplete: boolean }) => {
+        const handleChatResponse = (data: { isComplete: boolean }) => {
             if (data.isComplete) {
                 setIsLoading(false)
             }
         }
 
-        // Listen for message updates from main process
-        const handleMessagesUpdated = (updatedMessages: any[]) => {
-            // Convert CoreMessage format to our frontend Message format
-            const convertedMessages = updatedMessages.map((msg: any, index: number) => ({
-                id: `msg-${index}`,
-                role: msg.role,
-                content: typeof msg.content === 'string' 
-                    ? msg.content 
-                    : msg.content.find((p: any) => p.type === 'text')?.text || '',
-                timestamp: Date.now(),
-                isStreaming: false
-            }))
-            setMessages(convertedMessages)
+        const handleStateUpdated = (state: ChatState) => {
+            applyState(state)
         }
 
         window.sidebarAPI.onChatResponse(handleChatResponse)
-        window.sidebarAPI.onMessagesUpdated(handleMessagesUpdated)
+        window.sidebarAPI.onChatStateUpdated(handleStateUpdated)
 
         return () => {
             window.sidebarAPI.removeChatResponseListener()
-            window.sidebarAPI.removeMessagesUpdatedListener()
+            window.sidebarAPI.removeChatStateUpdatedListener()
         }
-    }, [])
+    }, [applyState])
 
     const value: ChatContextType = {
         messages,
+        events,
+        artifacts,
+        attachments,
         isLoading,
         sendMessage,
         clearChat,
-        getPageContent,
-        getPageText,
-        getCurrentUrl
+        selectFiles,
     }
 
     return (
@@ -167,3 +196,33 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     )
 }
 
+const runSandbox = (input: SandboxInput): Promise<SandboxExecutionResult> =>
+    new Promise((resolve) => {
+        const worker = new SandboxWorker()
+        const timeoutId = window.setTimeout(() => {
+            worker.terminate()
+            resolve({
+                logs: [],
+                result: null,
+                error: 'Sandbox timed out after 1500ms.',
+            })
+        }, 1500)
+
+        worker.onmessage = (event: MessageEvent<SandboxExecutionResult>) => {
+            window.clearTimeout(timeoutId)
+            resolve(event.data)
+            worker.terminate()
+        }
+
+        worker.onerror = (error) => {
+            window.clearTimeout(timeoutId)
+            resolve({
+                logs: [],
+                result: null,
+                error: error.message || 'Unknown sandbox worker error.',
+            })
+            worker.terminate()
+        }
+
+        worker.postMessage(input)
+    })

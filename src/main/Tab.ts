@@ -86,15 +86,71 @@ export class Tab {
   }
 
   async runJs(code: string): Promise<any> {
+    await this.waitForReady();
     return await this.webContentsView.webContents.executeJavaScript(code);
   }
 
   async getTabHtml(): Promise<string> {
-    return await this.runJs("return document.documentElement.outerHTML");
+    return await this.runJs("document.documentElement.outerHTML");
   }
 
   async getTabText(): Promise<string> {
-    return await this.runJs("return document.documentElement.innerText");
+    return await this.runJs("document.documentElement.innerText");
+  }
+
+  async getLinks(): Promise<Array<{ text: string; href: string }>> {
+    return await this.runJs(`
+      (() => Array.from(document.querySelectorAll('a[href]'))
+        .slice(0, 100)
+        .map((element) => ({
+          text: (element.textContent || '').trim(),
+          href: element.href
+        }))
+        .filter((link) => link.href))();
+    `);
+  }
+
+  async getHeadings(): Promise<Array<{ level: string; text: string }>> {
+    return await this.runJs(`
+      (() => Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+        .slice(0, 100)
+        .map((element) => ({
+          level: element.tagName.toLowerCase(),
+          text: (element.textContent || '').trim()
+        }))
+        .filter((heading) => heading.text))();
+    `);
+  }
+
+  async getForms(): Promise<
+    Array<{ action: string; method: string; fieldCount: number }>
+  > {
+    return await this.runJs(`
+      (() => Array.from(document.querySelectorAll('form'))
+        .slice(0, 25)
+        .map((form) => ({
+          action: form.action || '',
+          method: (form.method || 'get').toLowerCase(),
+          fieldCount: form.querySelectorAll('input, textarea, select, button').length
+        })))();
+    `);
+  }
+
+  private async waitForReady(): Promise<void> {
+    const contents = this.webContentsView.webContents;
+
+    if (!contents.isLoadingMainFrame()) {
+      return;
+    }
+
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        contents.once("did-finish-load", () => resolve());
+      }),
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 1500);
+      }),
+    ]);
   }
 
   loadURL(url: string): Promise<void> {

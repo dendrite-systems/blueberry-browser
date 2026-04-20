@@ -3,11 +3,6 @@ import { electronAPI } from "@electron-toolkit/preload";
 
 interface ChatRequest {
   message: string;
-  context: {
-    url: string | null;
-    content: string | null;
-    text: string | null;
-  };
   messageId: string;
 }
 
@@ -17,23 +12,86 @@ interface ChatResponse {
   isComplete: boolean;
 }
 
+interface WorkspaceEvent {
+  id: string;
+  type: "status" | "tool_start" | "tool_result" | "artifact" | "final" | "error";
+  label: string;
+  detail?: string;
+  timestamp: number;
+}
+
+interface WorkspaceArtifact {
+  id: string;
+  kind: "text" | "json" | "csv";
+  title: string;
+  content: string;
+}
+
+interface WorkspaceAttachment {
+  id: string;
+  name: string;
+  path: string;
+  mimeType: string;
+  content: string;
+  size: number;
+}
+
+interface ChatState {
+  messages: any[];
+  events: WorkspaceEvent[];
+  artifacts: WorkspaceArtifact[];
+  attachments: WorkspaceAttachment[];
+}
+
+interface SandboxInput {
+  code: string | null;
+  userRequest: string;
+  pageUrl: string | null;
+  pageText: string | null;
+  pageHtml: string | null;
+  extractedData: Record<string, unknown>;
+  pastedText: string | null;
+  attachments: Array<{
+    name: string;
+    mimeType: string;
+    content: string;
+    size: number;
+  }>;
+}
+
+interface WorkspaceStartResponse {
+  shouldRunSandbox: boolean;
+  sandboxInput: SandboxInput | null;
+}
+
+interface SandboxExecutionResult {
+  logs: string[];
+  result: unknown;
+  error: string | null;
+}
+
 // Sidebar specific APIs
 const sidebarAPI = {
   // Chat functionality
-  sendChatMessage: (request: Partial<ChatRequest>) =>
+  beginChatMessage: (request: Partial<ChatRequest>): Promise<WorkspaceStartResponse> =>
     electronAPI.ipcRenderer.invoke("sidebar-chat-message", request),
+  applySandboxResult: (result: SandboxExecutionResult): Promise<boolean> =>
+    electronAPI.ipcRenderer.invoke("sidebar-apply-sandbox-result", result),
+  completeChatMessage: (messageId: string): Promise<boolean> =>
+    electronAPI.ipcRenderer.invoke("sidebar-complete-chat-message", messageId),
 
   clearChat: () => electronAPI.ipcRenderer.invoke("sidebar-clear-chat"),
 
   getMessages: () => electronAPI.ipcRenderer.invoke("sidebar-get-messages"),
+  selectFiles: () => electronAPI.ipcRenderer.invoke("sidebar-select-files"),
 
   onChatResponse: (callback: (data: ChatResponse) => void) => {
     electronAPI.ipcRenderer.on("chat-response", (_, data) => callback(data));
   },
 
-  onMessagesUpdated: (callback: (messages: any[]) => void) => {
-    electronAPI.ipcRenderer.on("chat-messages-updated", (_, messages) =>
-      callback(messages)
+  onChatStateUpdated: (callback: (state: ChatState) => void) => {
+    electronAPI.ipcRenderer.on("chat-state-updated", (_, state) =>
+      callback(state)
     );
   },
 
@@ -41,8 +99,8 @@ const sidebarAPI = {
     electronAPI.ipcRenderer.removeAllListeners("chat-response");
   },
 
-  removeMessagesUpdatedListener: () => {
-    electronAPI.ipcRenderer.removeAllListeners("chat-messages-updated");
+  removeChatStateUpdatedListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("chat-state-updated");
   },
 
   // Page content access
