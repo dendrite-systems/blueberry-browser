@@ -9,6 +9,15 @@ let eventManager: EventManager | null = null;
 let menu: AppMenu | null = null;
 
 const createWindow = (): Window => {
+  if (eventManager) {
+    eventManager.cleanup();
+    eventManager = null;
+  }
+
+  if (menu) {
+    menu = null;
+  }
+
   const window = new Window();
   menu = new AppMenu(window);
   eventManager = new EventManager(window);
