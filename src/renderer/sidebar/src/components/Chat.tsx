@@ -83,7 +83,10 @@ const AgentActivity: React.FC = () => {
   }
 
   return (
-    <Task className="mt-8 rounded-md border border-border/70 p-3">
+    <Task
+      className="mt-8 rounded-md border border-border/70 p-3"
+      defaultOpen={false}
+    >
       <TaskTrigger title="Browser agent activity" />
       <TaskContent className="mt-3 space-y-3">
         {blockedActions.slice(-5).map((action) => (

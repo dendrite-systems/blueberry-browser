@@ -127,7 +127,11 @@ export class LLMClient {
       }
 
       this.messages = this.getModelMessagesForRequest();
-      const userMessage = await this.createUserMessage(message);
+      const includePageContext = this.shouldIncludePageContext(message);
+      const userMessage = await this.createUserMessage(
+        message,
+        includePageContext,
+      );
       this.messages.push(userMessage);
       this.sendMessagesToRenderer();
 
@@ -153,7 +157,11 @@ export class LLMClient {
         return;
       }
 
-      await this.streamAgentResponse(request.messageId);
+      await this.streamAgentResponse(
+        request.messageId,
+        message,
+        includePageContext,
+      );
     } catch (error) {
       console.error("Error in LLM request:", error);
       this.handleStreamError(error, request.messageId);
@@ -204,9 +212,41 @@ export class LLMClient {
     return `Here are the links I have from the previous research on **${latestResearch.query}**:\n\n${rows}`;
   }
 
-  private async createUserMessage(message: string): Promise<ModelMessage> {
+  private shouldIncludePageContext(message: string): boolean {
+    if (this.isLikelyResearchMemoryFollowUp(message)) return false;
+
+    return /\b(current page|this page|this site|this screen|what am i looking at|what is on|visible|on screen|fill|form|click|type|select|scroll|button|field|input|here|this)\b/i.test(
+      message,
+    );
+  }
+
+  private isLikelyResearchMemoryFollowUp(message: string): boolean {
+    if (this.researchMemory.length === 0) return false;
+
+    const refersToPriorResearch =
+      /\b(those|these|that|them|above|previous|from before|last research|for each|the list|the options|the results)\b/i.test(
+        message,
+      );
+    const asksAboutPriorResearch =
+      /\b(link|links|url|urls|source|sources|where|buy|stores?|retailers?|which|best|cheapest|compare|rank|recommend|pick|why|details|summarize)\b/i.test(
+        message,
+      );
+    const asksCurrentPageAction =
+      /\b(current page|this page|this site|what am i looking at|fill|form|click|type|select|scroll|button|field|input)\b/i.test(
+        message,
+      );
+
+    return (
+      refersToPriorResearch && asksAboutPriorResearch && !asksCurrentPageAction
+    );
+  }
+
+  private async createUserMessage(
+    message: string,
+    includePageContext: boolean,
+  ): Promise<ModelMessage> {
     let screenshot: string | null = null;
-    if (this.window?.activeTab) {
+    if (includePageContext && this.window?.activeTab) {
       try {
         const image = await this.window.activeTab.screenshot();
         screenshot = image.toDataURL();
@@ -238,11 +278,14 @@ export class LLMClient {
     this.webContents.send("chat-messages-updated", this.messages);
   }
 
-  private async buildInstructions(): Promise<string> {
+  private async buildInstructions(
+    currentUserMessage: string,
+    includePageContext: boolean,
+  ): Promise<string> {
     let pageUrl: string | null = null;
     let pageText: string | null = null;
 
-    if (this.window?.activeTab) {
+    if (includePageContext && this.window?.activeTab) {
       pageUrl = this.window.activeTab.url;
       try {
         pageText = await this.window.activeTab.getTabText();
@@ -252,15 +295,44 @@ export class LLMClient {
     }
 
     const parts: string[] = [
-      "You are Blueberry's browser-native AI assistant.",
-      "You can answer questions, inspect the active page, and use browser tools to navigate, click, type into non-sensitive fields, scroll, and extract page information.",
-      "The user's messages may include a screenshot of the current page as the first image.",
-      "Use tools when they materially improve the answer. For simple questions about visible page content, observe the page before answering.",
-      "For research, shopping, comparison, lookup, or multi-source questions, use runResearchAgents so visible subagents can explore pages in parallel. Do not manually browse one page at a time for those tasks unless the user specifically asks you to act on the current page.",
-      "For follow-up questions about prior research, especially requests for links, sources, comparisons, clarifications, or items already discussed, answer from the previous research memory first. Do not browse or manipulate the current page unless the memory is missing the requested information.",
-      "When using browser tools, keep the user informed through concise progress. Cite URLs or page titles when research results depend on web pages.",
-      "Never attempt to enter credentials, payment details, one-time codes, private identity data, or complete destructive/payment/download/upload/account-creation actions. If blocked, explain the reason and offer the safest next step.",
+      [
+        "You are Blueberry's browser-native AI assistant.",
+        "You help from inside the user's real browser, so be useful, direct, and careful with the page they are viewing.",
+      ].join("\n"),
+      [
+        "Decision priorities:",
+        "1. If the user asks a follow-up about prior research, answer from previous research memory first. Do not inspect or manipulate the active page unless the memory lacks the needed facts.",
+        "2. If the user asks about or wants action on the current page, inspect the page before acting and keep actions scoped to the active task.",
+        "3. If the user asks for research, shopping, comparison, lookup, or multi-source discovery, call runResearchAgents with parallel focused tasks. Do not browse the user's current tab one page at a time for those requests.",
+        "4. If the user asks a general question that does not need browser state, answer directly without tools.",
+      ].join("\n"),
+      [
+        "Browser tool policy:",
+        "Use observePage or extractPageInfo before clicking or typing when page state matters.",
+        "Navigation, inspection, scrolling, non-sensitive clicking, and non-sensitive typing are allowed when they advance the user's request.",
+        "Prefer temporary visible agent tabs for open-ended research. Preserve the user's active tab whenever possible.",
+        "Never enter or request credentials, payment details, one-time codes, private identity data, or secrets.",
+        "Never complete payment, checkout, destructive, download, upload, account-creation, permission-prompt, or external-app-launch actions. If blocked, state the action and the reason.",
+      ].join("\n"),
+      [
+        "Answer policy:",
+        "Keep progress and final answers concise.",
+        "Cite URLs or page titles when claims depend on web pages.",
+        "Do not invent links, prices, availability, or source names. If evidence is incomplete, say what is missing.",
+        "For product or research answers, organize results so the user can act on them without extra back-and-forth.",
+      ].join("\n"),
+      `Current user request: ${this.truncateText(currentUserMessage, 1000)}`,
     ];
+
+    if (includePageContext) {
+      parts.push(
+        "The user's message may include a screenshot of the current page as the first image.",
+      );
+    } else {
+      parts.push(
+        "No current-page screenshot or page text was included because this request appears independent of the active page or is a prior-research follow-up.",
+      );
+    }
 
     const researchMemory = this.formatResearchMemoryForPrompt();
     if (researchMemory) {
@@ -490,7 +562,11 @@ export class LLMClient {
     return sanitized;
   }
 
-  private async streamAgentResponse(messageId: string): Promise<void> {
+  private async streamAgentResponse(
+    messageId: string,
+    currentUserMessage: string,
+    includePageContext: boolean,
+  ): Promise<void> {
     if (!this.model || !this.window) {
       throw new Error("Model or window not initialized");
     }
@@ -503,7 +579,10 @@ export class LLMClient {
     const tools = this.createBrowserTools(controller);
     const agent = new ToolLoopAgent({
       model: this.model,
-      instructions: await this.buildInstructions(),
+      instructions: await this.buildInstructions(
+        currentUserMessage,
+        includePageContext,
+      ),
       tools,
       stopWhen: stepCountIs(MAX_AGENT_STEPS),
       temperature: DEFAULT_TEMPERATURE,
@@ -542,7 +621,7 @@ export class LLMClient {
     return {
       observePage: this.instrumentTool(
         "observePage",
-        "Inspect the current browser page, including screenshot, text, and visible interactive controls.",
+        "Inspect a browser page, including screenshot, text, and visible interactive controls. Use this before acting on the current page or an assigned agent tab.",
         z.object({
           tabId: z.string().optional().describe("Specific tab id to inspect."),
         }),
@@ -551,7 +630,7 @@ export class LLMClient {
       ),
       navigate: this.instrumentTool(
         "navigate",
-        "Navigate a tab to a URL or search query. Search queries are opened through web search.",
+        "Navigate a tab to a URL or search query. Use assigned agent tabs for research; avoid navigating the user's active tab unless the user asked for page navigation.",
         z.object({
           urlOrQuery: z
             .string()
@@ -564,7 +643,7 @@ export class LLMClient {
       ),
       click: this.instrumentTool(
         "click",
-        "Click a non-sensitive, non-destructive page element by selector, visible text, or observed element index.",
+        "Click a non-sensitive, non-destructive page element by selector, visible text, or observed element index after inspecting the page.",
         z.object({
           selector: z.string().optional(),
           text: z.string().optional(),
@@ -580,7 +659,7 @@ export class LLMClient {
       ),
       typeText: this.instrumentTool(
         "typeText",
-        "Type into a non-sensitive text field. Do not use for passwords, payment details, identity data, or security codes.",
+        "Type into a non-sensitive text field after inspecting the page. Do not use for passwords, payment details, identity data, security codes, or secrets.",
         z.object({
           text: z.string().describe("Text to type."),
           selector: z.string().optional(),
@@ -649,7 +728,7 @@ export class LLMClient {
       ),
       runResearchAgents: this.instrumentTool(
         "runResearchAgents",
-        "Delegate a research, shopping, comparison, lookup, or multi-source request to visible browser-use subagents. Subagents run in parallel and their temporary tabs are closed after results are captured.",
+        "Delegate research, shopping, comparison, lookup, or multi-source discovery to visible browser-use subagents. Use this before manual browsing for open-ended discovery; subagents run in parallel and their temporary tabs are closed after results are captured.",
         z.object({
           query: z.string().describe("The research question or objective."),
           tasks: z
@@ -830,10 +909,14 @@ export class LLMClient {
       const agent = new ToolLoopAgent({
         model: this.model,
         instructions: [
-          "You are a focused browser research subagent.",
-          "Use the visible browser tab assigned to you. Search, inspect pages, click safe links, scroll, and extract evidence.",
+          "You are a focused browser research subagent working inside one visible temporary tab.",
+          "Your job is to complete only the assigned research lane, not the whole main query.",
+          "Search, inspect pages, follow safe relevant links, scroll when needed, and extract concrete evidence.",
+          "Prefer primary sources, retailer/product pages, official pages, reputable reviews, or corroborating independent sources depending on the task.",
+          "Do not use the user's original active tab. Do not ask the main assistant for help.",
           "Do not type credentials, payment data, security codes, private identity data, or perform payment/destructive/download/upload/account-creation actions.",
-          "Return a concise summary with URLs or titles for evidence.",
+          "Final response format: concise findings, evidence URLs or page titles, and any uncertainty or missing information.",
+          "Do not invent facts, prices, availability, quotes, or URLs.",
         ].join("\n"),
         tools,
         stopWhen: stepCountIs(MAX_AGENT_STEPS),
@@ -869,7 +952,16 @@ export class LLMClient {
       });
 
       const result = await agent.generate({
-        prompt: `Main query: ${query}\nYour focused task: ${task}\n\nStart by searching or navigating, then inspect relevant pages. Return your findings with evidence.`,
+        prompt: [
+          `Main query: ${query}`,
+          `Your focused task: ${task}`,
+          "",
+          "Work independently in your assigned visible tab.",
+          "Start with search or a relevant direct navigation, inspect the most useful pages, and gather evidence that helps the main assistant answer.",
+          "If the task is about products, include names, prices when visible, seller/source pages, and tradeoffs.",
+          "If the task is about a person, organization, or factual lookup, prefer authoritative and corroborated sources.",
+          "Return only the result of your assigned lane with evidence.",
+        ].join("\n"),
       });
       const finalObservation = await controller.extractPageInfo(tab.id);
 
