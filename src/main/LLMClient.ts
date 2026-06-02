@@ -1,9 +1,24 @@
 import { WebContents } from "electron";
-import { streamText, type LanguageModel, type CoreMessage } from "ai";
+import {
+  stepCountIs,
+  tool,
+  ToolLoopAgent,
+  type LanguageModel,
+  type ModelMessage,
+  type ToolSet,
+} from "ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
 import { join } from "path";
+import { z } from "zod";
+import { BrowserAutomationController } from "./BrowserAutomationController";
 import type { Window } from "./Window";
+import type {
+  AgentActionBlocked,
+  AgentEvent,
+  ResearchAgentResult,
+  ResearchAgentsResult,
+} from "../shared/agent";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -18,6 +33,12 @@ interface StreamChunk {
   isComplete: boolean;
 }
 
+interface ResearchMemoryItem {
+  query: string;
+  results: ResearchAgentResult[];
+  createdAt: number;
+}
+
 type UserContentPart =
   | {
       type: "image";
@@ -30,14 +51,31 @@ type UserContentPart =
 
 const DEFAULT_MODEL = "claude-sonnet-4-0";
 const MAX_CONTEXT_LENGTH = 4000;
+const MAX_MODEL_HISTORY_MESSAGES = 6;
+const MAX_MODEL_MESSAGE_TEXT_LENGTH = 12000;
+const MAX_MODEL_TOOL_OUTPUT_LENGTH = 12000;
+const MAX_MODEL_ARRAY_ITEMS = 12;
+const MAX_RESEARCH_MEMORY_ITEMS = 4;
+const MAX_RESEARCH_MEMORY_TEXT_LENGTH = 8000;
 const DEFAULT_TEMPERATURE = 0.7;
+const MAX_AGENT_STEPS = 20;
+const DEFAULT_RESEARCH_AGENT_COUNT = 3;
+
+const makeId = (prefix: string): string =>
+  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+const summarizeInput = (input: unknown): unknown => {
+  if (!input || typeof input !== "object") return input;
+  return JSON.parse(JSON.stringify(input));
+};
 
 export class LLMClient {
   private readonly webContents: WebContents;
   private window: Window | null = null;
   private readonly modelName: string;
   private readonly model: LanguageModel | null;
-  private messages: CoreMessage[] = [];
+  private messages: ModelMessage[] = [];
+  private researchMemory: ResearchMemoryItem[] = [];
 
   constructor(webContents: WebContents) {
     this.webContents = webContents;
@@ -82,47 +120,22 @@ export class LLMClient {
 
   async sendChatMessage(request: ChatRequest): Promise<void> {
     try {
-      // Get screenshot from active tab if available
-      let screenshot: string | null = null;
-      if (this.window) {
-        const activeTab = this.window.activeTab;
-        if (activeTab) {
-          try {
-            const image = await activeTab.screenshot();
-            screenshot = image.toDataURL();
-          } catch (error) {
-            console.error("Failed to capture screenshot:", error);
-          }
-        }
+      const message = request.message.trim();
+      if (!message) {
+        this.sendErrorMessage(request.messageId, "Please enter a message.");
+        return;
       }
 
-      // Build user message content with screenshot first, then text
-      const userContent: UserContentPart[] = [];
-
-      // Add screenshot as the first part if available
-      if (screenshot) {
-        userContent.push({
-          type: "image",
-          image: screenshot,
-        });
-      }
-
-      // Add text content
-      userContent.push({
-        type: "text",
-        text: request.message,
-      });
-
-      // Create user message in CoreMessage format
-      const userMessage: CoreMessage = {
-        role: "user",
-        content: userContent.length === 1 ? request.message : userContent,
-      };
-
+      this.messages = this.getModelMessagesForRequest();
+      const userMessage = await this.createUserMessage(message);
       this.messages.push(userMessage);
-
-      // Send updated messages to renderer
       this.sendMessagesToRenderer();
+
+      const memoryAnswer = this.answerFollowUpFromResearchMemory(message);
+      if (memoryAnswer) {
+        await this.sendAssistantTextResponse(request.messageId, memoryAnswer);
+        return;
+      }
 
       if (!this.model) {
         this.sendErrorMessage(
@@ -132,8 +145,15 @@ export class LLMClient {
         return;
       }
 
-      const messages = await this.prepareMessagesWithContext();
-      await this.streamResponse(messages, request.messageId);
+      if (!this.window) {
+        this.sendErrorMessage(
+          request.messageId,
+          "Browser automation is not ready yet. Please try again.",
+        );
+        return;
+      }
+
+      await this.streamAgentResponse(request.messageId);
     } catch (error) {
       console.error("Error in LLM request:", error);
       this.handleStreamError(error, request.messageId);
@@ -142,67 +162,119 @@ export class LLMClient {
 
   clearMessages(): void {
     this.messages = [];
+    this.researchMemory = [];
+    this.webContents.send("agent-events-cleared");
     this.sendMessagesToRenderer();
   }
 
-  getMessages(): CoreMessage[] {
+  getMessages(): ModelMessage[] {
     return this.messages;
+  }
+
+  private answerFollowUpFromResearchMemory(message: string): string | null {
+    if (this.researchMemory.length === 0) return null;
+
+    const isSourceRequest =
+      /\b(link|links|url|urls|source|sources|where|buy|stores?|retailers?)\b/i.test(
+        message,
+      );
+    const isFollowUp =
+      /\b(those|that|these|them|above|previous|from before|for each)\b/i.test(
+        message,
+      );
+
+    if (!isSourceRequest || !isFollowUp) return null;
+
+    const latestResearch = this.researchMemory[this.researchMemory.length - 1];
+    const rows = latestResearch.results
+      .flatMap((result) => {
+        const sources = Array.from(
+          new Set([result.url, ...result.evidence].filter(Boolean)),
+        ).slice(0, 6);
+
+        return [
+          `**${result.title}**`,
+          ...sources.map((source) => `- ${source}`),
+        ].join("\n");
+      })
+      .join("\n\n");
+
+    if (!rows) return null;
+
+    return `Here are the links I have from the previous research on **${latestResearch.query}**:\n\n${rows}`;
+  }
+
+  private async createUserMessage(message: string): Promise<ModelMessage> {
+    let screenshot: string | null = null;
+    if (this.window?.activeTab) {
+      try {
+        const image = await this.window.activeTab.screenshot();
+        screenshot = image.toDataURL();
+      } catch (error) {
+        console.error("Failed to capture screenshot:", error);
+      }
+    }
+
+    const userContent: UserContentPart[] = [];
+    if (screenshot) {
+      userContent.push({
+        type: "image",
+        image: screenshot,
+      });
+    }
+
+    userContent.push({
+      type: "text",
+      text: message,
+    });
+
+    return {
+      role: "user",
+      content: userContent.length === 1 ? message : userContent,
+    };
   }
 
   private sendMessagesToRenderer(): void {
     this.webContents.send("chat-messages-updated", this.messages);
   }
 
-  private async prepareMessagesWithContext(): Promise<CoreMessage[]> {
-    // Get page context from active tab
+  private async buildInstructions(): Promise<string> {
     let pageUrl: string | null = null;
     let pageText: string | null = null;
 
-    if (this.window) {
-      const activeTab = this.window.activeTab;
-      if (activeTab) {
-        pageUrl = activeTab.url;
-        try {
-          pageText = await activeTab.getTabText();
-        } catch (error) {
-          console.error("Failed to get page text:", error);
-        }
+    if (this.window?.activeTab) {
+      pageUrl = this.window.activeTab.url;
+      try {
+        pageText = await this.window.activeTab.getTabText();
+      } catch (error) {
+        console.error("Failed to get page text:", error);
       }
     }
 
-    // Build system message
-    const systemMessage: CoreMessage = {
-      role: "system",
-      content: this.buildSystemPrompt(pageUrl, pageText),
-    };
-
-    // Include all messages in history (system + conversation)
-    return [systemMessage, ...this.messages];
-  }
-
-  private buildSystemPrompt(
-    url: string | null,
-    pageText: string | null,
-  ): string {
     const parts: string[] = [
-      "You are a helpful AI assistant integrated into a web browser.",
-      "You can analyze and discuss web pages with the user.",
-      "The user's messages may include screenshots of the current page as the first image.",
+      "You are Blueberry's browser-native AI assistant.",
+      "You can answer questions, inspect the active page, and use browser tools to navigate, click, type into non-sensitive fields, scroll, and extract page information.",
+      "The user's messages may include a screenshot of the current page as the first image.",
+      "Use tools when they materially improve the answer. For simple questions about visible page content, observe the page before answering.",
+      "For research, shopping, comparison, lookup, or multi-source questions, use runResearchAgents so visible subagents can explore pages in parallel. Do not manually browse one page at a time for those tasks unless the user specifically asks you to act on the current page.",
+      "For follow-up questions about prior research, especially requests for links, sources, comparisons, clarifications, or items already discussed, answer from the previous research memory first. Do not browse or manipulate the current page unless the memory is missing the requested information.",
+      "When using browser tools, keep the user informed through concise progress. Cite URLs or page titles when research results depend on web pages.",
+      "Never attempt to enter credentials, payment details, one-time codes, private identity data, or complete destructive/payment/download/upload/account-creation actions. If blocked, explain the reason and offer the safest next step.",
     ];
 
-    if (url) {
-      parts.push(`\nCurrent page URL: ${url}`);
+    const researchMemory = this.formatResearchMemoryForPrompt();
+    if (researchMemory) {
+      parts.push(`\nPrevious research memory:\n${researchMemory}`);
+    }
+
+    if (pageUrl) {
+      parts.push(`\nCurrent page URL: ${pageUrl}`);
     }
 
     if (pageText) {
       const truncatedText = this.truncateText(pageText, MAX_CONTEXT_LENGTH);
-      parts.push(`\nPage content (text):\n${truncatedText}`);
+      parts.push(`\nCurrent page text:\n${truncatedText}`);
     }
-
-    parts.push(
-      "\nPlease provide helpful, accurate, and contextual responses about the current webpage.",
-      "If the user asks about specific content, refer to the page content and/or screenshot provided.",
-    );
 
     return parts.join("\n");
   }
@@ -212,23 +284,611 @@ export class LLMClient {
     return text.substring(0, maxLength) + "...";
   }
 
-  private async streamResponse(
-    messages: CoreMessage[],
-    messageId: string,
-  ): Promise<void> {
+  private getModelMessagesForRequest(): ModelMessage[] {
+    const sanitizedMessages = this.messages
+      .map((message) => this.sanitizeModelMessage(message))
+      .filter((message): message is ModelMessage => message !== null);
+    const recentMessages = sanitizedMessages.slice(-MAX_MODEL_HISTORY_MESSAGES);
+    const lastImageMessageIndex = this.findLastImageMessageIndex(recentMessages);
+
+    return recentMessages
+      .map((message, index) =>
+        index === lastImageMessageIndex
+          ? message
+          : this.stripImagesFromMessage(message),
+      )
+      .filter((message): message is ModelMessage => message !== null);
+  }
+
+  private sanitizeModelMessage(message: ModelMessage): ModelMessage | null {
+    if (typeof message.content === "string") {
+      const content = this.truncateText(
+        message.content.trim(),
+        MAX_MODEL_MESSAGE_TEXT_LENGTH,
+      );
+      if (!content) return null;
+      return { ...message, content } as ModelMessage;
+    }
+
+    if (!Array.isArray(message.content)) {
+      return message;
+    }
+
+    const content = message.content.filter((part) => {
+      if (!part || typeof part !== "object" || !("type" in part)) {
+        return true;
+      }
+
+      if (part.type === "text") {
+        return (
+          "text" in part &&
+          typeof part.text === "string" &&
+          part.text.trim().length > 0
+        );
+      }
+
+      if (part.type === "image") {
+        return "image" in part && Boolean(part.image);
+      }
+
+      return true;
+    }).map((part) => {
+      if (
+        part &&
+        typeof part === "object" &&
+        "type" in part &&
+        part.type === "text" &&
+        "text" in part &&
+        typeof part.text === "string"
+      ) {
+        return {
+          ...part,
+          text: this.truncateText(part.text.trim(), MAX_MODEL_MESSAGE_TEXT_LENGTH),
+        };
+      }
+
+      return part;
+    });
+
+    if (content.length === 0) return null;
+
+    return {
+      ...message,
+      content,
+    } as ModelMessage;
+  }
+
+  private findLastImageMessageIndex(messages: ModelMessage[]): number {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const content = messages[index].content;
+      if (
+        Array.isArray(content) &&
+        content.some(
+          (part) =>
+            part &&
+            typeof part === "object" &&
+            "type" in part &&
+            part.type === "image",
+        )
+      ) {
+        return index;
+      }
+    }
+
+    return -1;
+  }
+
+  private stripImagesFromMessage(message: ModelMessage): ModelMessage | null {
+    if (!Array.isArray(message.content)) return message;
+
+    const content = message.content.filter(
+      (part) =>
+        !(
+          part &&
+          typeof part === "object" &&
+          "type" in part &&
+          part.type === "image"
+        ),
+    );
+
+    if (content.length === 0) return null;
+
+    return {
+      ...message,
+      content,
+    } as ModelMessage;
+  }
+
+  private sanitizeToolOutputForModel(output: unknown): unknown {
+    return this.sanitizeUnknownForModel(output, MAX_MODEL_TOOL_OUTPUT_LENGTH);
+  }
+
+  private rememberResearch(result: ResearchAgentsResult): void {
+    this.researchMemory = [
+      ...this.researchMemory,
+      {
+        query: result.query,
+        results: result.results.map((item) => ({
+          ...item,
+          summary: this.truncateText(item.summary, MAX_RESEARCH_MEMORY_TEXT_LENGTH),
+          evidence: item.evidence
+            .flatMap((entry) => this.extractSources(entry))
+            .slice(0, 12),
+        })),
+        createdAt: Date.now(),
+      },
+    ].slice(-MAX_RESEARCH_MEMORY_ITEMS);
+  }
+
+  private formatResearchMemoryForPrompt(): string {
+    if (this.researchMemory.length === 0) return "";
+
+    return this.researchMemory
+      .map((memory, memoryIndex) => {
+        const results = memory.results
+          .map((result, index) => {
+            const sources = Array.from(
+              new Set([result.url, ...result.evidence].filter(Boolean)),
+            )
+              .slice(0, 8)
+              .join("\n    - ");
+
+            return [
+              `${index + 1}. ${result.title}`,
+              `   URL: ${result.url}`,
+              `   Summary: ${this.truncateText(result.summary, 1000)}`,
+              sources ? `   Sources:\n    - ${sources}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n");
+          })
+          .join("\n");
+
+        return `Research ${memoryIndex + 1}: ${memory.query}\n${results}`;
+      })
+      .join("\n\n");
+  }
+
+  private extractSources(text: string): string[] {
+    const urlMatches =
+      text.match(/https?:\/\/[^\s)"'<>{}\]]+/g)?.map((url) =>
+        url.replace(/[.,;:!?]+$/, ""),
+      ) ?? [];
+
+    return Array.from(new Set(urlMatches));
+  }
+
+  private sanitizeUnknownForModel(value: unknown, maxLength: number): unknown {
+    if (typeof value === "string") {
+      if (value.startsWith("data:image/")) {
+        return "[screenshot omitted from model context]";
+      }
+
+      return this.truncateText(value, maxLength);
+    }
+
+    if (Array.isArray(value)) {
+      return value
+        .slice(0, MAX_MODEL_ARRAY_ITEMS)
+        .map((item) => this.sanitizeUnknownForModel(item, maxLength));
+    }
+
+    if (!value || typeof value !== "object") {
+      return value;
+    }
+
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (/screenshot|image|base64|dataUrl/i.test(key)) {
+        sanitized[key] = "[omitted from model context]";
+        continue;
+      }
+
+      sanitized[key] = this.sanitizeUnknownForModel(entry, maxLength);
+    }
+
+    return sanitized;
+  }
+
+  private async streamAgentResponse(messageId: string): Promise<void> {
+    if (!this.model || !this.window) {
+      throw new Error("Model or window not initialized");
+    }
+
+    const controller = new BrowserAutomationController(
+      this.window,
+      (event) => this.sendAgentEvent(event),
+      (event) => this.sendBlockedAction(event),
+    );
+    const tools = this.createBrowserTools(controller);
+    const agent = new ToolLoopAgent({
+      model: this.model,
+      instructions: await this.buildInstructions(),
+      tools,
+      stopWhen: stepCountIs(MAX_AGENT_STEPS),
+      temperature: DEFAULT_TEMPERATURE,
+      maxRetries: 3,
+      onStepFinish: (step) => {
+        this.sendAgentEvent({
+          id: makeId("step"),
+          type: "step",
+          status: "completed",
+          title: `Completed agent step ${step.stepNumber + 1}`,
+          output: {
+            finishReason: step.finishReason,
+            toolCalls: step.toolCalls.map((call) => call.toolName),
+          },
+          timestamp: Date.now(),
+        });
+      },
+    });
+
+    const requestMessages = this.getModelMessagesForRequest();
+    const result = await agent.stream({
+      messages: requestMessages,
+    });
+
+    await this.processStream(result.textStream, messageId);
+  }
+
+  private createBrowserTools(
+    controller: BrowserAutomationController,
+    boundTabId?: string,
+    parentId?: string,
+  ): ToolSet {
+    const resolveTabId = (tabId?: string | null): string | null | undefined =>
+      tabId ?? boundTabId ?? undefined;
+
+    return {
+      observePage: this.instrumentTool(
+        "observePage",
+        "Inspect the current browser page, including screenshot, text, and visible interactive controls.",
+        z.object({
+          tabId: z.string().optional().describe("Specific tab id to inspect."),
+        }),
+        async ({ tabId }) => controller.observePage(resolveTabId(tabId)),
+        parentId,
+      ),
+      navigate: this.instrumentTool(
+        "navigate",
+        "Navigate a tab to a URL or search query. Search queries are opened through web search.",
+        z.object({
+          urlOrQuery: z
+            .string()
+            .describe("URL, domain, or search query to navigate to."),
+          tabId: z.string().optional().describe("Specific tab id to navigate."),
+        }),
+        async ({ urlOrQuery, tabId }) =>
+          controller.navigate(urlOrQuery, resolveTabId(tabId)),
+        parentId,
+      ),
+      click: this.instrumentTool(
+        "click",
+        "Click a non-sensitive, non-destructive page element by selector, visible text, or observed element index.",
+        z.object({
+          selector: z.string().optional(),
+          text: z.string().optional(),
+          index: z.number().int().optional(),
+          tabId: z.string().optional(),
+        }),
+        async (input) =>
+          controller.click({
+            ...input,
+            tabId: resolveTabId(input.tabId),
+          }),
+        parentId,
+      ),
+      typeText: this.instrumentTool(
+        "typeText",
+        "Type into a non-sensitive text field. Do not use for passwords, payment details, identity data, or security codes.",
+        z.object({
+          text: z.string().describe("Text to type."),
+          selector: z.string().optional(),
+          label: z.string().optional(),
+          placeholder: z.string().optional(),
+          name: z.string().optional(),
+          tabId: z.string().optional(),
+        }),
+        async (input) =>
+          controller.typeText({
+            ...input,
+            tabId: resolveTabId(input.tabId),
+          }),
+        parentId,
+      ),
+      selectOption: this.instrumentTool(
+        "selectOption",
+        "Select an option in a non-sensitive select control.",
+        z.object({
+          value: z.string().describe("Option value to select."),
+          selector: z.string().optional(),
+          label: z.string().optional(),
+          tabId: z.string().optional(),
+        }),
+        async (input) =>
+          controller.selectOption({
+            ...input,
+            tabId: resolveTabId(input.tabId),
+          }),
+        parentId,
+      ),
+      scroll: this.instrumentTool(
+        "scroll",
+        "Scroll the current page.",
+        z.object({
+          direction: z.enum(["up", "down", "left", "right"]).optional(),
+          amount: z.number().int().positive().max(3000).optional(),
+          tabId: z.string().optional(),
+        }),
+        async (input) =>
+          controller.scroll({
+            ...input,
+            tabId: resolveTabId(input.tabId),
+          }),
+        parentId,
+      ),
+      waitForPage: this.instrumentTool(
+        "waitForPage",
+        "Wait for the page to load or update, then inspect it again.",
+        z.object({
+          milliseconds: z.number().int().min(250).max(10000).default(1000),
+          tabId: z.string().optional(),
+        }),
+        async ({ milliseconds, tabId }) =>
+          controller.waitForPage(milliseconds, resolveTabId(tabId)),
+        parentId,
+      ),
+      extractPageInfo: this.instrumentTool(
+        "extractPageInfo",
+        "Extract readable page title, URL, text, visible controls, and screenshot.",
+        z.object({
+          tabId: z.string().optional(),
+        }),
+        async ({ tabId }) => controller.extractPageInfo(resolveTabId(tabId)),
+        parentId,
+      ),
+      runResearchAgents: this.instrumentTool(
+        "runResearchAgents",
+        "Delegate a research, shopping, comparison, lookup, or multi-source request to visible browser-use subagents. Subagents run in parallel and their temporary tabs are closed after results are captured.",
+        z.object({
+          query: z.string().describe("The research question or objective."),
+          tasks: z
+            .array(z.string())
+            .optional()
+            .describe("Optional focused tasks for subagents."),
+          maxAgents: z
+            .number()
+            .int()
+            .min(1)
+            .max(DEFAULT_RESEARCH_AGENT_COUNT)
+            .optional(),
+        }),
+        async ({ query, tasks, maxAgents }) =>
+          this.runResearchAgents(controller, query, tasks, maxAgents),
+        parentId,
+      ),
+    };
+  }
+
+  private instrumentTool(
+    name: string,
+    description: string,
+    inputSchema: z.ZodType,
+    execute: (input: any) => Promise<unknown>,
+    parentId?: string,
+  ) {
+    return tool({
+      description,
+      inputSchema: inputSchema as any,
+      onInputAvailable: ({ toolCallId, input }) => {
+        this.sendAgentEvent({
+          id: toolCallId,
+          parentId,
+          type: "tool",
+          status: "pending",
+          title: `${name} requested`,
+          toolName: name,
+          input: summarizeInput(input),
+          timestamp: Date.now(),
+        });
+      },
+      execute: async (input, { toolCallId }) => {
+        this.sendAgentEvent({
+          id: toolCallId,
+          parentId,
+          type: "tool",
+          status: "running",
+          title: `${name} running`,
+          toolName: name,
+          input: summarizeInput(input),
+          timestamp: Date.now(),
+        });
+
+        try {
+          const output = await execute(input);
+          const modelOutput = this.sanitizeToolOutputForModel(output);
+          this.sendAgentEvent({
+            id: toolCallId,
+            parentId,
+            type: "tool",
+            status: "completed",
+            title: `${name} completed`,
+            toolName: name,
+            input: summarizeInput(input),
+            output: modelOutput,
+            timestamp: Date.now(),
+          });
+          return modelOutput;
+        } catch (error) {
+          const errorMessage =
+            error instanceof Error ? error.message : "Tool execution failed.";
+          this.sendAgentEvent({
+            id: toolCallId,
+            parentId,
+            type: "tool",
+            status: "error",
+            title: `${name} failed`,
+            toolName: name,
+            input: summarizeInput(input),
+            error: errorMessage,
+            timestamp: Date.now(),
+          });
+          throw error;
+        }
+      },
+    } as any);
+  }
+
+  private async runResearchAgents(
+    controller: BrowserAutomationController,
+    query: string,
+    tasks?: string[],
+    maxAgents?: number,
+  ): Promise<ResearchAgentsResult> {
     if (!this.model) {
       throw new Error("Model not initialized");
     }
 
-    const result = await streamText({
-      model: this.model,
-      messages,
-      temperature: DEFAULT_TEMPERATURE,
-      maxRetries: 3,
-      abortSignal: undefined, // Could add abort controller for cancellation
+    const parentId = makeId("research");
+    const agentCount = Math.min(
+      Math.max(maxAgents ?? DEFAULT_RESEARCH_AGENT_COUNT, 1),
+      DEFAULT_RESEARCH_AGENT_COUNT,
+    );
+    const assignedTasks = this.buildResearchTasks(query, tasks, agentCount);
+    const originalTabId = controller.getActiveTabId();
+
+    this.sendAgentEvent({
+      id: parentId,
+      type: "research",
+      status: "running",
+      title: `Researching: ${query}`,
+      input: { query, tasks: assignedTasks },
+      timestamp: Date.now(),
     });
 
-    await this.processStream(result.textStream, messageId);
+    let results: ResearchAgentResult[];
+    try {
+      results = await Promise.all(
+        assignedTasks.map((task, index) =>
+          this.runSingleResearchAgent(controller, query, task, index, parentId),
+        ),
+      );
+    } finally {
+      controller.switchToTab(originalTabId);
+    }
+
+    const output: ResearchAgentsResult = {
+      query,
+      results,
+      notes: `Completed ${results.length} visible research agent${results.length === 1 ? "" : "s"}.`,
+    };
+    this.rememberResearch(output);
+
+    this.sendAgentEvent({
+      id: parentId,
+      type: "research",
+      status: "completed",
+      title: `Research complete: ${query}`,
+      output,
+      timestamp: Date.now(),
+    });
+
+    return output;
+  }
+
+  private buildResearchTasks(
+    query: string,
+    tasks: string[] | undefined,
+    agentCount: number,
+  ): string[] {
+    const providedTasks = tasks?.filter((task) => task.trim().length > 0) ?? [];
+    if (providedTasks.length > 0) {
+      return providedTasks.slice(0, agentCount);
+    }
+
+    return [
+      `Find high-quality web results for: ${query}`,
+      `Find pricing, comparisons, or primary details relevant to: ${query}`,
+      `Cross-check details and gather corroborating sources for: ${query}`,
+    ].slice(0, agentCount);
+  }
+
+  private async runSingleResearchAgent(
+    controller: BrowserAutomationController,
+    query: string,
+    task: string,
+    index: number,
+    parentId: string,
+  ): Promise<ResearchAgentResult> {
+    if (!this.model) {
+      throw new Error("Model not initialized");
+    }
+
+    const tab = controller.createAgentTab(task, parentId);
+    try {
+      const tools = this.createBrowserTools(controller, tab.id, parentId);
+      const agent = new ToolLoopAgent({
+        model: this.model,
+        instructions: [
+          "You are a focused browser research subagent.",
+          "Use the visible browser tab assigned to you. Search, inspect pages, click safe links, scroll, and extract evidence.",
+          "Do not type credentials, payment data, security codes, private identity data, or perform payment/destructive/download/upload/account-creation actions.",
+          "Return a concise summary with URLs or titles for evidence.",
+        ].join("\n"),
+        tools,
+        stopWhen: stepCountIs(MAX_AGENT_STEPS),
+        temperature: DEFAULT_TEMPERATURE,
+        maxRetries: 3,
+        onStepFinish: (step) => {
+          this.sendAgentEvent({
+            id: makeId("subagent-step"),
+            parentId,
+            type: "step",
+            status: "completed",
+            title: `Research agent ${index + 1} completed step ${step.stepNumber + 1}`,
+            tabId: tab.id,
+            url: tab.url,
+            output: {
+              finishReason: step.finishReason,
+              toolCalls: step.toolCalls.map((call) => call.toolName),
+            },
+            timestamp: Date.now(),
+          });
+        },
+      });
+
+      this.sendAgentEvent({
+        id: makeId("subagent"),
+        parentId,
+        type: "agent",
+        status: "running",
+        title: `Research agent ${index + 1}: ${task}`,
+        tabId: tab.id,
+        url: tab.url,
+        timestamp: Date.now(),
+      });
+
+      const result = await agent.generate({
+        prompt: `Main query: ${query}\nYour focused task: ${task}\n\nStart by searching or navigating, then inspect relevant pages. Return your findings with evidence.`,
+      });
+      const finalObservation = await controller.extractPageInfo(tab.id);
+
+      return {
+        title: tab.title || `Research agent ${index + 1}`,
+        url: tab.url,
+        summary: this.truncateText(result.text, MAX_MODEL_TOOL_OUTPUT_LENGTH),
+        evidence: [
+          tab.url,
+          finalObservation.title ?? "",
+          this.truncateText(
+            finalObservation.summary ?? "",
+            MAX_MODEL_TOOL_OUTPUT_LENGTH,
+          ),
+        ].filter((item) => item.trim().length > 0),
+      };
+    } finally {
+      controller.closeAgentTab(tab.id, parentId);
+    }
   }
 
   private async processStream(
@@ -237,42 +897,60 @@ export class LLMClient {
   ): Promise<void> {
     let accumulatedText = "";
 
-    // Create a placeholder assistant message
-    const assistantMessage: CoreMessage = {
+    const assistantMessage: ModelMessage = {
       role: "assistant",
       content: "",
     };
 
-    // Keep track of the index for updates
     const messageIndex = this.messages.length;
     this.messages.push(assistantMessage);
 
-    for await (const chunk of textStream) {
-      accumulatedText += chunk;
+    try {
+      for await (const chunk of textStream) {
+        accumulatedText += chunk;
 
-      // Update assistant message content
-      this.messages[messageIndex] = {
-        role: "assistant",
-        content: accumulatedText,
-      };
-      this.sendMessagesToRenderer();
+        this.messages[messageIndex] = {
+          role: "assistant",
+          content: accumulatedText,
+        };
+        this.sendMessagesToRenderer();
 
-      this.sendStreamChunk(messageId, {
-        content: chunk,
-        isComplete: false,
-      });
+        this.sendStreamChunk(messageId, {
+          content: chunk,
+          isComplete: false,
+        });
+      }
+    } catch (error) {
+      if (!accumulatedText.trim()) {
+        this.messages.splice(messageIndex, 1);
+        this.sendMessagesToRenderer();
+      }
+      throw error;
     }
 
-    // Final update with complete content
     this.messages[messageIndex] = {
       role: "assistant",
       content: accumulatedText,
     };
     this.sendMessagesToRenderer();
 
-    // Send the final complete signal
     this.sendStreamChunk(messageId, {
       content: accumulatedText,
+      isComplete: true,
+    });
+  }
+
+  private async sendAssistantTextResponse(
+    messageId: string,
+    content: string,
+  ): Promise<void> {
+    this.messages.push({
+      role: "assistant",
+      content,
+    });
+    this.sendMessagesToRenderer();
+    this.sendStreamChunk(messageId, {
+      content,
       isComplete: true,
     });
   }
@@ -327,5 +1005,13 @@ export class LLMClient {
       content: chunk.content,
       isComplete: chunk.isComplete,
     });
+  }
+
+  private sendAgentEvent(event: AgentEvent): void {
+    this.webContents.send("agent-event", event);
+  }
+
+  private sendBlockedAction(event: AgentActionBlocked): void {
+    this.webContents.send("agent-action-blocked", event);
   }
 }

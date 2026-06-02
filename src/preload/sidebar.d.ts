@@ -1,4 +1,5 @@
 import { ElectronAPI } from "@electron-toolkit/preload";
+import type { AgentActionBlocked, AgentEvent } from "../shared/agent";
 
 interface ChatRequest {
   message: string;
@@ -30,8 +31,12 @@ interface SidebarAPI {
   getMessages: () => Promise<unknown[]>;
   onChatResponse: (callback: (data: ChatResponse) => void) => void;
   onMessagesUpdated: (callback: (messages: unknown[]) => void) => void;
+  onAgentEvent: (callback: (event: AgentEvent) => void) => void;
+  onAgentActionBlocked: (callback: (event: AgentActionBlocked) => void) => void;
+  onAgentEventsCleared: (callback: () => void) => void;
   removeChatResponseListener: () => void;
   removeMessagesUpdatedListener: () => void;
+  removeAgentEventListeners: () => void;
 
   // Page content access
   getPageContent: () => Promise<string | null>;

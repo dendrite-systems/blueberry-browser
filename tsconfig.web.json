@@ -20,6 +20,7 @@
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
+      "@/*": ["src/renderer/common/*"],
       "@renderer/*": ["src/renderer/src/*"],
       "@common/*": ["src/renderer/common/*"]
     }

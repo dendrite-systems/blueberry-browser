@@ -6,6 +6,10 @@ import React, {
   useState,
   useCallback,
 } from "react";
+import type {
+  AgentActionBlocked,
+  AgentEvent,
+} from "../../../../shared/agent";
 
 interface Message {
   id: string;
@@ -22,6 +26,8 @@ interface TextContentPart {
 
 interface ChatContextType {
   messages: Message[];
+  agentEvents: AgentEvent[];
+  blockedActions: AgentActionBlocked[];
   isLoading: boolean;
 
   // Chat actions
@@ -79,6 +85,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [agentEvents, setAgentEvents] = useState<AgentEvent[]>([]);
+  const [blockedActions, setBlockedActions] = useState<AgentActionBlocked[]>(
+    [],
+  );
   const [isLoading, setIsLoading] = useState(false);
 
   // Load initial messages from main process
@@ -87,7 +97,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         const storedMessages = await window.sidebarAPI.getMessages();
         if (storedMessages && storedMessages.length > 0) {
-          // Convert CoreMessage format to our frontend Message format
+          // Convert ModelMessage format to our frontend Message format
           const convertedMessages = storedMessages.map(toMessage);
           setMessages(convertedMessages);
         }
@@ -122,6 +132,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       await window.sidebarAPI.clearChat();
       setMessages([]);
+      setAgentEvents([]);
+      setBlockedActions([]);
     } catch (error) {
       console.error("Failed to clear chat:", error);
     }
@@ -169,22 +181,44 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
 
     // Listen for message updates from main process
     const handleMessagesUpdated = (updatedMessages: unknown[]): void => {
-      // Convert CoreMessage format to our frontend Message format
+      // Convert ModelMessage format to our frontend Message format
       const convertedMessages = updatedMessages.map(toMessage);
       setMessages(convertedMessages);
     };
 
     window.sidebarAPI.onChatResponse(handleChatResponse);
     window.sidebarAPI.onMessagesUpdated(handleMessagesUpdated);
+    window.sidebarAPI.onAgentEvent((event) => {
+      setAgentEvents((current) => {
+        const existingIndex = current.findIndex((item) => item.id === event.id);
+        if (existingIndex === -1) {
+          return [...current, event];
+        }
+
+        const next = [...current];
+        next[existingIndex] = event;
+        return next;
+      });
+    });
+    window.sidebarAPI.onAgentActionBlocked((event) => {
+      setBlockedActions((current) => [...current, event]);
+    });
+    window.sidebarAPI.onAgentEventsCleared(() => {
+      setAgentEvents([]);
+      setBlockedActions([]);
+    });
 
     return () => {
       window.sidebarAPI.removeChatResponseListener();
       window.sidebarAPI.removeMessagesUpdatedListener();
+      window.sidebarAPI.removeAgentEventListeners();
     };
   }, []);
 
   const value: ChatContextType = {
     messages,
+    agentEvents,
+    blockedActions,
     isLoading,
     sendMessage,
     clearChat,

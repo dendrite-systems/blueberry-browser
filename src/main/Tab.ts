@@ -73,6 +73,10 @@ export class Tab {
     return this._url;
   }
 
+  setTitle(title: string): void {
+    this._title = title;
+  }
+
   get isVisible(): boolean {
     return this._isVisible;
   }

@@ -31,6 +31,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
+        "@": resolve("src/renderer/common"),
         "@renderer": resolve("src/renderer/src"),
         "@common": resolve("src/renderer/common"),
       },

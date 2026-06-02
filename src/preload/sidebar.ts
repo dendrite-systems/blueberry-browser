@@ -1,5 +1,6 @@
 import { contextBridge } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
+import type { AgentActionBlocked, AgentEvent } from "../shared/agent";
 
 interface ChatRequest {
   message: string;
@@ -37,12 +38,32 @@ const sidebarAPI = {
     );
   },
 
+  onAgentEvent: (callback: (event: AgentEvent) => void) => {
+    electronAPI.ipcRenderer.on("agent-event", (_, event) => callback(event));
+  },
+
+  onAgentActionBlocked: (callback: (event: AgentActionBlocked) => void) => {
+    electronAPI.ipcRenderer.on("agent-action-blocked", (_, event) =>
+      callback(event),
+    );
+  },
+
+  onAgentEventsCleared: (callback: () => void) => {
+    electronAPI.ipcRenderer.on("agent-events-cleared", () => callback());
+  },
+
   removeChatResponseListener: () => {
     electronAPI.ipcRenderer.removeAllListeners("chat-response");
   },
 
   removeMessagesUpdatedListener: () => {
     electronAPI.ipcRenderer.removeAllListeners("chat-messages-updated");
+  },
+
+  removeAgentEventListeners: () => {
+    electronAPI.ipcRenderer.removeAllListeners("agent-event");
+    electronAPI.ipcRenderer.removeAllListeners("agent-action-blocked");
+    electronAPI.ipcRenderer.removeAllListeners("agent-events-cleared");
   },
 
   // Page content access
