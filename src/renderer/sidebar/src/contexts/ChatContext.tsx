@@ -10,6 +10,7 @@ import type {
   AgentActionBlocked,
   AgentEvent,
 } from "../../../../shared/agent";
+import type { ChatArtifact } from "../../../../shared/artifact";
 
 interface Message {
   id: string;
@@ -28,11 +29,14 @@ interface ChatContextType {
   messages: Message[];
   agentEvents: AgentEvent[];
   blockedActions: AgentActionBlocked[];
+  artifacts: ChatArtifact[];
   isLoading: boolean;
 
   // Chat actions
   sendMessage: (content: string) => Promise<void>;
   clearChat: () => void;
+  openArtifact: (artifactId: string) => Promise<void>;
+  revealArtifact: (artifactId: string) => Promise<void>;
 
   // Page content access
   getPageContent: () => Promise<string | null>;
@@ -89,6 +93,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
   const [blockedActions, setBlockedActions] = useState<AgentActionBlocked[]>(
     [],
   );
+  const [artifacts, setArtifacts] = useState<ChatArtifact[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
   // Load initial messages from main process
@@ -106,6 +111,19 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     };
     loadMessages();
+  }, []);
+
+  useEffect(() => {
+    const loadArtifacts = async (): Promise<void> => {
+      try {
+        const storedArtifacts = await window.sidebarAPI.getArtifacts();
+        setArtifacts(storedArtifacts);
+      } catch (error) {
+        console.error("Failed to load artifacts:", error);
+      }
+    };
+
+    loadArtifacts();
   }, []);
 
   const sendMessage = useCallback(async (content: string) => {
@@ -134,6 +152,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       setMessages([]);
       setAgentEvents([]);
       setBlockedActions([]);
+      setArtifacts([]);
     } catch (error) {
       console.error("Failed to clear chat:", error);
     }
@@ -163,6 +182,22 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch (error) {
       console.error("Failed to get current URL:", error);
       return null;
+    }
+  }, []);
+
+  const openArtifact = useCallback(async (artifactId: string) => {
+    try {
+      await window.sidebarAPI.openArtifact(artifactId);
+    } catch (error) {
+      console.error("Failed to open artifact:", error);
+    }
+  }, []);
+
+  const revealArtifact = useCallback(async (artifactId: string) => {
+    try {
+      await window.sidebarAPI.revealArtifact(artifactId);
+    } catch (error) {
+      console.error("Failed to reveal artifact:", error);
     }
   }, []);
 
@@ -207,11 +242,18 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       setAgentEvents([]);
       setBlockedActions([]);
     });
+    window.sidebarAPI.onArtifactCreated((artifact) => {
+      setArtifacts((current) => [...current, artifact]);
+    });
+    window.sidebarAPI.onArtifactsCleared(() => {
+      setArtifacts([]);
+    });
 
     return () => {
       window.sidebarAPI.removeChatResponseListener();
       window.sidebarAPI.removeMessagesUpdatedListener();
       window.sidebarAPI.removeAgentEventListeners();
+      window.sidebarAPI.removeArtifactListeners();
     };
   }, []);
 
@@ -219,9 +261,12 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     messages,
     agentEvents,
     blockedActions,
+    artifacts,
     isLoading,
     sendMessage,
     clearChat,
+    openArtifact,
+    revealArtifact,
     getPageContent,
     getPageText,
     getCurrentUrl,

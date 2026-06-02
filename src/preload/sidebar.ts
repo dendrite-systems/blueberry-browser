@@ -1,6 +1,7 @@
 import { contextBridge } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
 import type { AgentActionBlocked, AgentEvent } from "../shared/agent";
+import type { ChatArtifact } from "../shared/artifact";
 
 interface ChatRequest {
   message: string;
@@ -28,6 +29,14 @@ const sidebarAPI = {
 
   getMessages: () => electronAPI.ipcRenderer.invoke("sidebar-get-messages"),
 
+  getArtifacts: () => electronAPI.ipcRenderer.invoke("sidebar-get-artifacts"),
+
+  openArtifact: (artifactId: string) =>
+    electronAPI.ipcRenderer.invoke("sidebar-open-artifact", artifactId),
+
+  revealArtifact: (artifactId: string) =>
+    electronAPI.ipcRenderer.invoke("sidebar-reveal-artifact", artifactId),
+
   onChatResponse: (callback: (data: ChatResponse) => void) => {
     electronAPI.ipcRenderer.on("chat-response", (_, data) => callback(data));
   },
@@ -52,6 +61,16 @@ const sidebarAPI = {
     electronAPI.ipcRenderer.on("agent-events-cleared", () => callback());
   },
 
+  onArtifactCreated: (callback: (artifact: ChatArtifact) => void) => {
+    electronAPI.ipcRenderer.on("artifact-created", (_, artifact) =>
+      callback(artifact),
+    );
+  },
+
+  onArtifactsCleared: (callback: () => void) => {
+    electronAPI.ipcRenderer.on("artifacts-cleared", () => callback());
+  },
+
   removeChatResponseListener: () => {
     electronAPI.ipcRenderer.removeAllListeners("chat-response");
   },
@@ -64,6 +83,11 @@ const sidebarAPI = {
     electronAPI.ipcRenderer.removeAllListeners("agent-event");
     electronAPI.ipcRenderer.removeAllListeners("agent-action-blocked");
     electronAPI.ipcRenderer.removeAllListeners("agent-events-cleared");
+  },
+
+  removeArtifactListeners: () => {
+    electronAPI.ipcRenderer.removeAllListeners("artifact-created");
+    electronAPI.ipcRenderer.removeAllListeners("artifacts-cleared");
   },
 
   // Page content access

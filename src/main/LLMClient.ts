@@ -1,4 +1,4 @@
-import { WebContents } from "electron";
+import { app, shell, WebContents } from "electron";
 import {
   stepCountIs,
   tool,
@@ -9,7 +9,9 @@ import {
 } from "ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
-import { join } from "path";
+import { basename, join } from "path";
+import { mkdir, writeFile } from "fs/promises";
+import { pathToFileURL } from "url";
 import { z } from "zod";
 import { BrowserAutomationController } from "./BrowserAutomationController";
 import type { Window } from "./Window";
@@ -19,6 +21,11 @@ import type {
   ResearchAgentResult,
   ResearchAgentsResult,
 } from "../shared/agent";
+import type {
+  ArtifactType,
+  ChatArtifact,
+  CreateArtifactResult,
+} from "../shared/artifact";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -39,6 +46,14 @@ interface ResearchMemoryItem {
   createdAt: number;
 }
 
+interface CreateArtifactInput {
+  title: string;
+  type: ArtifactType;
+  fileName?: string;
+  summary?: string;
+  content: string;
+}
+
 type UserContentPart =
   | {
       type: "image";
@@ -57,16 +72,52 @@ const MAX_MODEL_TOOL_OUTPUT_LENGTH = 12000;
 const MAX_MODEL_ARRAY_ITEMS = 12;
 const MAX_RESEARCH_MEMORY_ITEMS = 4;
 const MAX_RESEARCH_MEMORY_TEXT_LENGTH = 8000;
+const MAX_ARTIFACT_CONTENT_LENGTH = 60_000;
+const ARTIFACT_PREVIEW_LENGTH = 1200;
+const TOOL_EVENT_STRING_PREVIEW_LENGTH = 1000;
 const DEFAULT_TEMPERATURE = 0.7;
 const MAX_AGENT_STEPS = 20;
 const DEFAULT_RESEARCH_AGENT_COUNT = 3;
+
+const ARTIFACT_FORMATS: Record<
+  ArtifactType,
+  { extension: string; mimeType: string }
+> = {
+  markdown: { extension: "md", mimeType: "text/markdown" },
+  html: { extension: "html", mimeType: "text/html" },
+  json: { extension: "json", mimeType: "application/json" },
+  text: { extension: "txt", mimeType: "text/plain" },
+  csv: { extension: "csv", mimeType: "text/csv" },
+};
 
 const makeId = (prefix: string): string =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const summarizeInput = (input: unknown): unknown => {
+  if (typeof input === "string") {
+    return input.length > TOOL_EVENT_STRING_PREVIEW_LENGTH
+      ? `${input.slice(0, TOOL_EVENT_STRING_PREVIEW_LENGTH)}... [truncated ${input.length} chars]`
+      : input;
+  }
+
+  if (Array.isArray(input)) {
+    return input.map((item) => summarizeInput(item));
+  }
+
   if (!input || typeof input !== "object") return input;
-  return JSON.parse(JSON.stringify(input));
+
+  return Object.fromEntries(
+    Object.entries(input).map(([key, value]) => {
+      if (key === "content" && typeof value === "string") {
+        return [
+          key,
+          `[artifact content omitted from activity log: ${value.length} chars]`,
+        ];
+      }
+
+      return [key, summarizeInput(value)];
+    }),
+  );
 };
 
 export class LLMClient {
@@ -76,6 +127,7 @@ export class LLMClient {
   private readonly model: LanguageModel | null;
   private messages: ModelMessage[] = [];
   private researchMemory: ResearchMemoryItem[] = [];
+  private artifacts: ChatArtifact[] = [];
 
   constructor(webContents: WebContents) {
     this.webContents = webContents;
@@ -171,12 +223,39 @@ export class LLMClient {
   clearMessages(): void {
     this.messages = [];
     this.researchMemory = [];
+    this.artifacts = [];
     this.webContents.send("agent-events-cleared");
+    this.webContents.send("artifacts-cleared");
     this.sendMessagesToRenderer();
   }
 
   getMessages(): ModelMessage[] {
     return this.messages;
+  }
+
+  getArtifacts(): ChatArtifact[] {
+    return this.artifacts;
+  }
+
+  openArtifact(artifactId: string): boolean {
+    const artifact = this.artifacts.find((item) => item.id === artifactId);
+    if (!artifact) return false;
+
+    if (artifact.type === "html" && this.window) {
+      this.window.createTab(artifact.url);
+      return true;
+    }
+
+    void shell.openPath(artifact.filePath);
+    return true;
+  }
+
+  revealArtifact(artifactId: string): boolean {
+    const artifact = this.artifacts.find((item) => item.id === artifactId);
+    if (!artifact) return false;
+
+    shell.showItemInFolder(artifact.filePath);
+    return true;
   }
 
   private answerFollowUpFromResearchMemory(message: string): string | null {
@@ -320,6 +399,14 @@ export class LLMClient {
         "Cite URLs or page titles when claims depend on web pages.",
         "Do not invent links, prices, availability, or source names. If evidence is incomplete, say what is missing.",
         "For product or research answers, organize results so the user can act on them without extra back-and-forth.",
+      ].join("\n"),
+      [
+        "Artifact policy:",
+        "If the user asks to create, generate, save, export, or produce a file, report, markdown document, HTML dashboard, JSON, CSV, or similar artifact, use createArtifact.",
+        "Artifacts must be complete files, not snippets. Markdown artifacts should be useful standalone documents.",
+        "HTML artifacts must be self-contained, accessible, and runnable from a local file without a dev server. Do not include remote scripts, remote stylesheets, credential capture, tracking, or exfiltration code.",
+        "Keep artifact contents focused and under the createArtifact size limit. If the user asks for something too large, create the most useful complete version and say what was scoped.",
+        "After creating an artifact, briefly tell the user what was created and what it contains.",
       ].join("\n"),
       `Current user request: ${this.truncateText(currentUserMessage, 1000)}`,
     ];
@@ -614,11 +701,12 @@ export class LLMClient {
     controller: BrowserAutomationController,
     boundTabId?: string,
     parentId?: string,
+    includeArtifactTools = true,
   ): ToolSet {
     const resolveTabId = (tabId?: string | null): string | null | undefined =>
       tabId ?? boundTabId ?? undefined;
 
-    return {
+    const tools: ToolSet = {
       observePage: this.instrumentTool(
         "observePage",
         "Inspect a browser page, including screenshot, text, and visible interactive controls. Use this before acting on the current page or an assigned agent tab.",
@@ -747,6 +835,41 @@ export class LLMClient {
         parentId,
       ),
     };
+
+    if (includeArtifactTools) {
+      tools.createArtifact = this.instrumentTool(
+        "createArtifact",
+        "Create a local artifact file such as a markdown report, self-contained HTML dashboard, JSON, text, or CSV. Use when the user asks for a file, dashboard, report, export, or saved artifact.",
+        z.object({
+          title: z.string().min(1).max(120).describe("Human-readable title."),
+          type: z
+            .enum(["markdown", "html", "json", "text", "csv"])
+            .describe("Artifact file type."),
+          fileName: z
+            .string()
+            .min(1)
+            .max(120)
+            .optional()
+            .describe("Optional filename. Extension is normalized."),
+          summary: z
+            .string()
+            .max(500)
+            .optional()
+            .describe("Short description of the artifact."),
+          content: z
+            .string()
+            .min(1)
+            .max(MAX_ARTIFACT_CONTENT_LENGTH)
+            .describe(
+              "Complete artifact file contents. HTML must be self-contained.",
+            ),
+        }),
+        async (input) => this.createArtifact(input as CreateArtifactInput),
+        parentId,
+      );
+    }
+
+    return tools;
   }
 
   private instrumentTool(
@@ -875,6 +998,90 @@ export class LLMClient {
     return output;
   }
 
+  private async createArtifact(
+    input: CreateArtifactInput,
+  ): Promise<CreateArtifactResult> {
+    const format = ARTIFACT_FORMATS[input.type];
+    if (!format) {
+      return {
+        ok: false,
+        error: `Unsupported artifact type: ${input.type}`,
+      };
+    }
+
+    const sanitizedContent = this.normalizeArtifactContent(
+      input.type,
+      input.content,
+    );
+    const fileName = this.buildArtifactFileName(
+      input.fileName ?? input.title,
+      format.extension,
+    );
+    const artifactsDir = join(app.getPath("userData"), "chat-artifacts");
+    await mkdir(artifactsDir, { recursive: true });
+
+    const filePath = join(artifactsDir, `${Date.now()}-${fileName}`);
+    await writeFile(filePath, sanitizedContent, "utf8");
+
+    const artifact: ChatArtifact = {
+      id: makeId("artifact"),
+      title: input.title.trim(),
+      type: input.type,
+      fileName: basename(filePath),
+      filePath,
+      url: pathToFileURL(filePath).toString(),
+      mimeType: format.mimeType,
+      summary: input.summary?.trim(),
+      preview: this.truncateText(sanitizedContent, ARTIFACT_PREVIEW_LENGTH),
+      createdAt: Date.now(),
+    };
+
+    this.artifacts = [...this.artifacts, artifact];
+    this.webContents.send("artifact-created", artifact);
+
+    return {
+      ok: true,
+      artifact,
+    };
+  }
+
+  private normalizeArtifactContent(
+    artifactType: ArtifactType,
+    content: string,
+  ): string {
+    const trimmedContent = content.trim();
+    if (artifactType !== "html") return trimmedContent;
+
+    if (/<!doctype html/i.test(trimmedContent)) return trimmedContent;
+
+    return [
+      "<!doctype html>",
+      '<html lang="en">',
+      "<head>",
+      '<meta charset="utf-8" />',
+      '<meta name="viewport" content="width=device-width, initial-scale=1" />',
+      "<title>Blueberry Artifact</title>",
+      "</head>",
+      "<body>",
+      trimmedContent,
+      "</body>",
+      "</html>",
+    ].join("\n");
+  }
+
+  private buildArtifactFileName(name: string, extension: string): string {
+    const baseName =
+      name
+        .trim()
+        .toLowerCase()
+        .replace(/\.[a-z0-9]+$/i, "")
+        .replace(/[^a-z0-9-_]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 80) || "artifact";
+
+    return `${baseName}.${extension}`;
+  }
+
   private buildResearchTasks(
     query: string,
     tasks: string[] | undefined,
@@ -905,7 +1112,7 @@ export class LLMClient {
 
     const tab = controller.createAgentTab(task, parentId);
     try {
-      const tools = this.createBrowserTools(controller, tab.id, parentId);
+      const tools = this.createBrowserTools(controller, tab.id, parentId, false);
       const agent = new ToolLoopAgent({
         model: this.model,
         instructions: [

@@ -1,9 +1,10 @@
 import React from "react";
-import { Plus } from "lucide-react";
+import { ExternalLink, FileText, FolderOpen, Plus } from "lucide-react";
 import { useChat } from "../contexts/ChatContext";
 import { cn } from "@common/lib/utils";
 import { Button } from "@common/components/Button";
 import type { AgentEventStatus } from "../../../../shared/agent";
+import type { ChatArtifact } from "../../../../shared/artifact";
 import {
   Conversation,
   ConversationContent,
@@ -73,6 +74,76 @@ const ChatMessage: React.FC<{ message: Message }> = ({ message }) => (
     </MessageContent>
   </Message>
 );
+
+const artifactTypeLabel: Record<ChatArtifact["type"], string> = {
+  markdown: "Markdown",
+  html: "HTML",
+  json: "JSON",
+  text: "Text",
+  csv: "CSV",
+};
+
+const ArtifactCard: React.FC<{ artifact: ChatArtifact }> = ({ artifact }) => {
+  const { openArtifact, revealArtifact } = useChat();
+
+  return (
+    <div className="rounded-md border border-border/70 bg-background p-3">
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 rounded-md bg-muted p-2 text-muted-foreground">
+          <FileText className="size-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <div className="truncate font-medium">{artifact.title}</div>
+            <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+              {artifactTypeLabel[artifact.type]}
+            </span>
+          </div>
+          {artifact.summary && (
+            <div className="mt-1 text-sm text-muted-foreground">
+              {artifact.summary}
+            </div>
+          )}
+          <div className="mt-1 truncate text-xs text-muted-foreground">
+            {artifact.fileName}
+          </div>
+        </div>
+      </div>
+      <div className="mt-3 flex gap-2">
+        <Button
+          onClick={() => void openArtifact(artifact.id)}
+          size="xs"
+          variant="secondary"
+        >
+          <ExternalLink className="size-3.5" />
+          Open
+        </Button>
+        <Button
+          onClick={() => void revealArtifact(artifact.id)}
+          size="xs"
+          variant="ghost"
+        >
+          <FolderOpen className="size-3.5" />
+          Reveal
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+const ArtifactList: React.FC = () => {
+  const { artifacts } = useChat();
+
+  if (artifacts.length === 0) return null;
+
+  return (
+    <div className="space-y-3">
+      {artifacts.map((artifact) => (
+        <ArtifactCard artifact={artifact} key={artifact.id} />
+      ))}
+    </div>
+  );
+};
 
 const AgentActivity: React.FC = () => {
   const { agentEvents, blockedActions } = useChat();
@@ -197,6 +268,7 @@ export const Chat: React.FC<{ isDarkMode: boolean }> = () => {
               {messages.map((message) => (
                 <ChatMessage key={message.id} message={message} />
               ))}
+              <ArtifactList />
               <AgentActivity />
             </>
           )}

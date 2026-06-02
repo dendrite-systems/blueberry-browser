@@ -178,6 +178,18 @@ export class EventManager {
     ipcMain.handle("sidebar-get-messages", () => {
       return this.mainWindow.sidebar.client.getMessages();
     });
+
+    ipcMain.handle("sidebar-get-artifacts", () => {
+      return this.mainWindow.sidebar.client.getArtifacts();
+    });
+
+    ipcMain.handle("sidebar-open-artifact", (_, artifactId: string) => {
+      return this.mainWindow.sidebar.client.openArtifact(artifactId);
+    });
+
+    ipcMain.handle("sidebar-reveal-artifact", (_, artifactId: string) => {
+      return this.mainWindow.sidebar.client.revealArtifact(artifactId);
+    });
   }
 
   private handlePageContentEvents(): void {
