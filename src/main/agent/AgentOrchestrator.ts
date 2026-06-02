@@ -7,11 +7,9 @@ import { join } from "path";
 import type {
   ActionResult,
   AgentAction,
-  AgentActionKind,
   AgentMilestone,
   ApprovalRequest,
   ExtractedDataset,
-  PageState,
   PilotExportRequest,
   PilotExportResult,
   TraceRun,
@@ -37,35 +35,9 @@ interface PilotDecision {
 }
 
 type ApprovalResolution = "approved" | "rejected";
-type RunUpdateListener = (run: TraceRun) => void;
 
 const DEFAULT_MODEL = "claude-sonnet-4-0";
 const MAX_STEPS = 15;
-const MAX_RUN_MS = 3 * 60 * 1000;
-const OBSERVE_TIMEOUT_MS = 12_000;
-const DECISION_TIMEOUT_MS = 45_000;
-const ACTION_TIMEOUT_MS = 25_000;
-const REPEATED_ACTION_LIMIT = 3;
-const RECENT_HISTORY_LIMIT = 8;
-const ALLOWED_ACTION_KINDS = new Set<AgentActionKind>([
-  "navigate",
-  "click",
-  "type",
-  "select",
-  "press",
-  "scroll",
-  "wait",
-  "extract",
-  "download",
-  "upload",
-  "openTab",
-  "switchTab",
-  "inspectElement",
-  "runPageScript",
-  "askUser",
-  "confirmRiskyAction",
-  "finish",
-]);
 
 export class AgentOrchestrator {
   private readonly worldModel = new PageWorldModel();
@@ -78,8 +50,6 @@ export class AgentOrchestrator {
   private approvalResolver: ((resolution: ApprovalResolution) => void) | null =
     null;
   private activeApproval: ApprovalRequest | null = null;
-  private runCompletionResolver: ((run: TraceRun | null) => void) | null = null;
-  private runUpdateListener: RunUpdateListener | null = null;
 
   constructor(
     private readonly mainWindow: Window,
@@ -101,27 +71,6 @@ export class AgentOrchestrator {
 
     void this.runLoop(goal, this.abortController.signal);
     return run;
-  }
-
-  async startRunAndWait(
-    goal: string,
-    onUpdate?: RunUpdateListener,
-  ): Promise<TraceRun | null> {
-    const run = this.startRun(goal);
-    this.runUpdateListener = onUpdate ?? null;
-    onUpdate?.(run);
-
-    return await new Promise<TraceRun | null>((resolve) => {
-      this.runCompletionResolver = resolve;
-
-      const currentRun = this.traceStore.getCurrentRun();
-      if (
-        currentRun?.id === run.id &&
-        ["completed", "failed", "stopped"].includes(currentRun.status)
-      ) {
-        this.resolveRunCompletion(currentRun);
-      }
-    });
   }
 
   pauseRun(): TraceRun | null {
@@ -146,7 +95,6 @@ export class AgentOrchestrator {
     this.activeApproval = null;
     const run = this.traceStore.setStatus("stopped", "Stopped");
     this.emitRun();
-    this.resolveRunCompletion(run);
     return run;
   }
 
@@ -232,8 +180,6 @@ export class AgentOrchestrator {
 
   private async runLoop(goal: string, signal: AbortSignal): Promise<void> {
     let lastResult: ActionResult | null = null;
-    const runStartedAt = Date.now();
-    const recentActionSignatures: string[] = [];
 
     try {
       if (!this.model) {
@@ -245,22 +191,11 @@ export class AgentOrchestrator {
       for (let step = 0; step < MAX_STEPS; step += 1) {
         if (signal.aborted) return;
         await this.waitWhilePaused(signal);
-        if (Date.now() - runStartedAt > MAX_RUN_MS) {
-          this.finishRun(
-            "Stopped after the run time limit. I saved the trace and generated automation artifacts.",
-          );
-          return;
-        }
 
         const tab = this.mainWindow.activeTab;
         if (!tab) throw new Error("No active tab is available.");
 
-        const pageState = await this.withTimeout(
-          this.worldModel.observe(tab, lastResult),
-          OBSERVE_TIMEOUT_MS,
-          "Timed out while observing the page.",
-          signal,
-        );
+        const pageState = await this.worldModel.observe(tab, lastResult);
         this.traceStore.addPageState(pageState);
         this.emitRun();
 
@@ -270,27 +205,6 @@ export class AgentOrchestrator {
 
         const proposedAction = this.toAction(decision.action, decision.thought);
         const action = this.runtime.enrichAction(proposedAction, pageState);
-        const repetitionMessage = this.detectRepetition(
-          action,
-          pageState,
-          recentActionSignatures,
-        );
-        if (repetitionMessage) {
-          const finishAction = this.toAction(
-            {
-              kind: "finish",
-              label: "Finish: repeated action detected",
-              why: repetitionMessage,
-            },
-            repetitionMessage,
-          );
-          this.traceStore.addAction(finishAction);
-          const result = await this.runtime.execute(finishAction, pageState);
-          this.traceStore.addResult(result);
-          this.finishRun(repetitionMessage);
-          return;
-        }
-
         this.traceStore.addAction(action);
         this.emitRun();
 
@@ -313,46 +227,17 @@ export class AgentOrchestrator {
               error: "Rejected by user",
             };
             this.traceStore.addResult(lastResult);
-            this.rememberActionSignature(
-              recentActionSignatures,
-              action,
-              pageState,
-            );
             this.emitRun();
             continue;
           }
         }
 
-        const result = await this.withTimeout(
-          this.runtime.execute(action, pageState),
-          ACTION_TIMEOUT_MS,
-          `Action timed out: ${action.label}`,
-          signal,
-        );
+        const result = await this.runtime.execute(action, pageState);
         lastResult = result;
         this.traceStore.addResult(result);
-        this.rememberActionSignature(recentActionSignatures, action, pageState);
 
         if (this.isExtractedDataset(result.data)) {
-          const quality = this.evaluateExtractedDataset(goal, result.data);
-          if (quality.acceptable) {
-            this.traceStore.addExtractedData(result.data);
-            this.emitRun();
-            this.finishRun(
-              `Extracted ${result.data.rows.length} useful results for the current goal.`,
-            );
-            return;
-          }
-
-          const insufficientEvidenceResult: ActionResult = {
-            ...result,
-            ok: false,
-            data: undefined,
-            message: quality.message,
-            error: quality.message,
-          };
-          lastResult = insufficientEvidenceResult;
-          this.traceStore.addResult(insufficientEvidenceResult);
+          this.traceStore.addExtractedData(result.data);
         }
 
         this.emitRun();
@@ -367,7 +252,6 @@ export class AgentOrchestrator {
         error instanceof Error ? error.message : "Pilot failed.",
       );
       this.emitRun();
-      this.resolveRunCompletion(this.traceStore.getCurrentRun());
     } finally {
       this.abortController = null;
     }
@@ -376,11 +260,9 @@ export class AgentOrchestrator {
   private async decide(
     goal: string,
     step: number,
-    pageState: PageState,
+    pageState: Awaited<ReturnType<PageWorldModel["observe"]>>,
     signal: AbortSignal,
   ): Promise<PilotDecision> {
-    const run = this.traceStore.getCurrentRun();
-    const recentHistory = this.recentHistory(run);
     const messages: CoreMessage[] = [
       {
         role: "system",
@@ -390,8 +272,6 @@ export class AgentOrchestrator {
           "Choose exactly one next action from the provided action contract.",
           "Prefer extract when the page visibly contains the information needed by the goal.",
           "Use finish when the goal is complete or blocked.",
-          "Do not repeat the same action on the same target after it already succeeded unless the page visibly changed.",
-          "If two attempts at the same action fail, choose a different action, ask the user, or finish as blocked.",
           "Sensitive or dangerous actions may be proposed, but the browser will ask the user first.",
         ].join("\n"),
       },
@@ -417,12 +297,6 @@ export class AgentOrchestrator {
             tables: pageState.tables,
             loginHints: pageState.loginHints,
             lastActionResult: pageState.lastActionResult,
-          },
-          recentHistory,
-          guardrails: {
-            repeatedActionLimit: REPEATED_ACTION_LIMIT,
-            guidance:
-              "Avoid loops. If recentHistory shows repeated successful actions with no progress, extract available data or finish with a blocked reason.",
           },
           responseShape: {
             status: "short visible status",
@@ -455,20 +329,15 @@ export class AgentOrchestrator {
       },
     ];
 
-    const decisionSignal = this.timeoutSignal(signal, DECISION_TIMEOUT_MS);
-    try {
-      const result = await generateText({
-        model: this.model as LanguageModel,
-        messages,
-        temperature: 0.1,
-        maxRetries: 1,
-        abortSignal: decisionSignal.signal,
-      });
+    const result = await generateText({
+      model: this.model as LanguageModel,
+      messages,
+      temperature: 0.1,
+      maxRetries: 1,
+      abortSignal: signal,
+    });
 
-      return this.parseDecision(result.text);
-    } finally {
-      decisionSignal.dispose();
-    }
+    return this.parseDecision(result.text);
   }
 
   private parseDecision(text: string): PilotDecision {
@@ -502,29 +371,18 @@ export class AgentOrchestrator {
     action: PilotDecision["action"],
     fallbackWhy: string,
   ): AgentAction {
-    const kind = this.isActionKind(action.kind) ? action.kind : "finish";
-    const amount =
-      typeof action.amount === "number"
-        ? action.amount
-        : typeof action.amount === "string"
-          ? Number(action.amount)
-          : undefined;
-
     return {
       id: action.id || createId("action"),
-      kind,
-      label: action.label || kind,
-      why:
-        kind === action.kind
-          ? action.why || fallbackWhy
-          : `Invalid action kind "${String(action.kind)}". Finishing instead.`,
+      kind: action.kind,
+      label: action.label || action.kind,
+      why: action.why || fallbackWhy,
       targetElementId: action.targetElementId,
       selector: action.selector,
       url: action.url,
       text: action.text,
       key: action.key,
       direction: action.direction,
-      amount: Number.isFinite(amount) ? amount : undefined,
+      amount: typeof action.amount === "number" ? action.amount : undefined,
       tabId: action.tabId,
       script: action.script,
       extractionGoal: action.extractionGoal,
@@ -589,13 +447,6 @@ export class AgentOrchestrator {
       detail: message,
     });
     this.emitRun();
-    this.resolveRunCompletion(this.traceStore.getCurrentRun());
-  }
-
-  private resolveRunCompletion(run: TraceRun | null): void {
-    this.runCompletionResolver?.(run);
-    this.runCompletionResolver = null;
-    this.runUpdateListener = null;
   }
 
   private async waitWhilePaused(signal: AbortSignal): Promise<void> {
@@ -620,9 +471,6 @@ export class AgentOrchestrator {
     if (run && !this.sidebarContents.isDestroyed()) {
       this.sidebarContents.send("pilot-run-updated", run);
     }
-    if (run) {
-      this.runUpdateListener?.(run);
-    }
   }
 
   private isExtractedDataset(value: unknown): value is ExtractedDataset {
@@ -633,216 +481,5 @@ export class AgentOrchestrator {
       "columns" in value &&
       Array.isArray((value as ExtractedDataset).rows)
     );
-  }
-
-  private evaluateExtractedDataset(
-    goal: string,
-    dataset: ExtractedDataset,
-  ): { acceptable: boolean; message: string } {
-    if (dataset.rows.length === 0) {
-      return {
-        acceptable: false,
-        message: "Extraction produced no useful rows. Continue browsing.",
-      };
-    }
-
-    const requirements = this.inferEvidenceRequirements(goal);
-    const rowsWithUrl = dataset.rows.filter((row) => Boolean(row.url)).length;
-    const rowsWithDescription = dataset.rows.filter((row) =>
-      Boolean(row.description),
-    ).length;
-
-    if (requirements.needsSpecificSources && rowsWithUrl < 2) {
-      return {
-        acceptable: false,
-        message:
-          "Extracted rows do not include enough source URLs. Open result pages or better sources before answering.",
-      };
-    }
-
-    if (requirements.needsPrices) {
-      const rowsWithPrice = dataset.rows.filter((row) =>
-        this.hasPriceEvidence(row),
-      ).length;
-      if (rowsWithPrice < Math.min(3, dataset.rows.length)) {
-        return {
-          acceptable: false,
-          message:
-            "Extracted product evidence is missing prices. Search retailer, shopping, deal, or product pages and extract current prices before answering.",
-        };
-      }
-    }
-
-    if (requirements.needsComparison && rowsWithDescription < 2) {
-      return {
-        acceptable: false,
-        message:
-          "Extracted evidence is too thin for comparison. Open result pages and gather distinguishing details before answering.",
-      };
-    }
-
-    return {
-      acceptable: true,
-      message: "Extracted evidence is sufficient for the current goal.",
-    };
-  }
-
-  private inferEvidenceRequirements(goal: string): {
-    needsPrices: boolean;
-    needsComparison: boolean;
-    needsSpecificSources: boolean;
-  } {
-    const normalized = goal.toLowerCase();
-    return {
-      needsPrices:
-        /\b(cheap|cheapest|price|prices|cost|deal|deals|sale|buy|shop|shopping|under \$|under €|budget)\b/.test(
-          normalized,
-        ),
-      needsComparison:
-        /\b(compare|comparison|best|top|which|recommend|recommendation|options|alternatives)\b/.test(
-          normalized,
-        ),
-      needsSpecificSources:
-        /\b(find|search|look up|research|buy|shop|price|prices|deal|deals|source|sources)\b/.test(
-          normalized,
-        ),
-    };
-  }
-
-  private hasPriceEvidence(row: Record<string, string>): boolean {
-    const joined = Object.values(row).join(" ");
-    return /(?:[$€£]\s?[\d,.]+|[\d,.]+\s?(?:€|EUR|USD|GBP|\$))/i.test(joined);
-  }
-
-  private detectRepetition(
-    action: AgentAction,
-    pageState: PageState,
-    recentActionSignatures: string[],
-  ): string | null {
-    const signature = this.actionSignature(action, pageState);
-    const repeatCount =
-      recentActionSignatures.filter((item) => item === signature).length + 1;
-    if (repeatCount < REPEATED_ACTION_LIMIT) return null;
-
-    return `Stopped because Pilot proposed "${action.label}" ${repeatCount} times without making progress.`;
-  }
-
-  private rememberActionSignature(
-    recentActionSignatures: string[],
-    action: AgentAction,
-    pageState: PageState,
-  ): void {
-    recentActionSignatures.push(this.actionSignature(action, pageState));
-    recentActionSignatures.splice(
-      0,
-      Math.max(0, recentActionSignatures.length - RECENT_HISTORY_LIMIT),
-    );
-  }
-
-  private actionSignature(action: AgentAction, pageState: PageState): string {
-    return JSON.stringify({
-      pageUrl: pageState.url,
-      kind: action.kind,
-      targetElementId: action.targetElementId ?? null,
-      selector: action.selector ?? null,
-      url: action.url ?? null,
-      text: action.kind === "type" ? (action.text ?? null) : null,
-      key: action.key ?? null,
-      direction: action.direction ?? null,
-    });
-  }
-
-  private recentHistory(run: TraceRun | null): Array<Record<string, unknown>> {
-    if (!run) return [];
-
-    return run.actions.slice(-RECENT_HISTORY_LIMIT).map((action) => {
-      const result = run.results
-        .slice()
-        .reverse()
-        .find((item) => item.actionId === action.id);
-      return {
-        action: {
-          kind: action.kind,
-          label: action.label,
-          selector: action.selector,
-          targetElementId: action.targetElementId,
-          url: action.url,
-          text: action.kind === "type" ? action.text : undefined,
-          key: action.key,
-          direction: action.direction,
-        },
-        result: result
-          ? {
-              ok: result.ok,
-              message: result.message,
-              error: result.error,
-            }
-          : null,
-      };
-    });
-  }
-
-  private isActionKind(value: unknown): value is AgentActionKind {
-    return (
-      typeof value === "string" &&
-      ALLOWED_ACTION_KINDS.has(value as AgentActionKind)
-    );
-  }
-
-  private async withTimeout<T>(
-    promise: Promise<T>,
-    timeoutMs: number,
-    message: string,
-    signal: AbortSignal,
-  ): Promise<T> {
-    if (signal.aborted) {
-      throw new Error("Pilot run was stopped.");
-    }
-
-    return await new Promise<T>((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
-        cleanup();
-        reject(new Error(message));
-      }, timeoutMs);
-      const onAbort = (): void => {
-        cleanup();
-        reject(new Error("Pilot run was stopped."));
-      };
-      const cleanup = (): void => {
-        clearTimeout(timeoutId);
-        signal.removeEventListener("abort", onAbort);
-      };
-
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(
-        (value) => {
-          cleanup();
-          resolve(value);
-        },
-        (error: unknown) => {
-          cleanup();
-          reject(error);
-        },
-      );
-    });
-  }
-
-  private timeoutSignal(
-    parentSignal: AbortSignal,
-    timeoutMs: number,
-  ): { signal: AbortSignal; dispose: () => void } {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-    const onAbort = (): void => controller.abort();
-
-    parentSignal.addEventListener("abort", onAbort, { once: true });
-
-    return {
-      signal: controller.signal,
-      dispose: () => {
-        clearTimeout(timeoutId);
-        parentSignal.removeEventListener("abort", onAbort);
-      },
-    };
   }
 }

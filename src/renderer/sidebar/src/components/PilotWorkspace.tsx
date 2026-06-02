@@ -5,7 +5,6 @@ import {
   Check,
   Code2,
   Download,
-  ExternalLink,
   FileJson,
   MousePointer2,
   Pause,
@@ -18,7 +17,6 @@ import { Button } from "@common/components/Button";
 import { cn } from "@common/lib/utils";
 import { usePilot } from "../contexts/PilotContext";
 import type {
-  ExtractedDataset,
   GeneratedArtifact,
   GeneratedArtifactKind,
   TraceEvent,
@@ -292,7 +290,6 @@ const ExtractedDataCard: React.FC = () => {
   const { run } = usePilot();
   const dataset = run?.extractedData.at(-1);
   if (!dataset) return null;
-  const isResultList = dataset.columns.includes("title");
 
   return (
     <div className="mb-3 rounded-md border border-border p-3">
@@ -300,94 +297,36 @@ const ExtractedDataCard: React.FC = () => {
         icon={<Table2 className="size-4" />}
         title={dataset.label}
       />
-      {isResultList ? (
-        <ExtractedResultList dataset={dataset} />
-      ) : (
-        <ExtractedTable dataset={dataset} />
-      )}
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full min-w-[340px] text-left text-xs">
+          <thead className="text-muted-foreground">
+            <tr>
+              {dataset.columns.slice(0, 5).map((column) => (
+                <th key={column} className="border-b border-border px-2 py-1">
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {dataset.rows.slice(0, 8).map((row, index) => (
+              <tr key={`${dataset.id}-${index}`}>
+                {dataset.columns.slice(0, 5).map((column) => (
+                  <td
+                    key={column}
+                    className="max-w-40 truncate border-b border-border/60 px-2 py-1"
+                  >
+                    {row[column]}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 };
-
-const ExtractedResultList: React.FC<{ dataset: ExtractedDataset }> = ({
-  dataset,
-}) => (
-  <div className="mt-2 space-y-2">
-    {dataset.rows.slice(0, 8).map((row, index) => (
-      <div
-        key={`${dataset.id}-${index}`}
-        className="rounded-md border border-border/70 bg-muted/20 p-2"
-      >
-        <div className="flex items-start gap-2">
-          {row.image && (
-            <img
-              src={row.image}
-              alt=""
-              className="size-12 shrink-0 rounded-md border border-border object-cover"
-            />
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="line-clamp-2 text-sm font-medium">
-              {row.title || "Untitled result"}
-            </div>
-            <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              {row.price && <span className="font-medium">{row.price}</span>}
-              {row.source && <span>{row.source}</span>}
-            </div>
-            {row.description && (
-              <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">
-                {row.description}
-              </p>
-            )}
-            {row.url && (
-              <a
-                href={row.url}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary"
-              >
-                Open result
-                <ExternalLink className="size-3" />
-              </a>
-            )}
-          </div>
-        </div>
-      </div>
-    ))}
-  </div>
-);
-
-const ExtractedTable: React.FC<{ dataset: ExtractedDataset }> = ({
-  dataset,
-}) => (
-  <div className="mt-2 overflow-x-auto">
-    <table className="w-full min-w-[340px] text-left text-xs">
-      <thead className="text-muted-foreground">
-        <tr>
-          {dataset.columns.slice(0, 5).map((column) => (
-            <th key={column} className="border-b border-border px-2 py-1">
-              {column}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {dataset.rows.slice(0, 8).map((row, index) => (
-          <tr key={`${dataset.id}-${index}`}>
-            {dataset.columns.slice(0, 5).map((column) => (
-              <td
-                key={column}
-                className="max-w-40 truncate border-b border-border/60 px-2 py-1"
-              >
-                {row[column]}
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-);
 
 const Timeline: React.FC<{ limit?: number }> = ({ limit }) => {
   const { run } = usePilot();

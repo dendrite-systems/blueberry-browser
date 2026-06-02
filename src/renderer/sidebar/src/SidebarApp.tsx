@@ -2,12 +2,16 @@ import React, { useEffect, useState } from "react";
 import { ChatProvider } from "./contexts/ChatContext";
 import { PilotProvider } from "./contexts/PilotContext";
 import { Chat } from "./components/Chat";
-import { AutomatePanel, TracePanel } from "./components/PilotWorkspace";
+import {
+  AutomatePanel,
+  PilotPanel,
+  TracePanel,
+} from "./components/PilotWorkspace";
 import { useDarkMode } from "@common/hooks/useDarkMode";
-import { Code2, MessageSquare, Route } from "lucide-react";
+import { Bot, Code2, MessageSquare, Route } from "lucide-react";
 import { cn } from "@common/lib/utils";
 
-type SidebarMode = "ask" | "trace" | "automate";
+type SidebarMode = "ask" | "pilot" | "trace" | "automate";
 
 const modes: Array<{
   id: SidebarMode;
@@ -15,13 +19,14 @@ const modes: Array<{
   icon: React.ReactNode;
 }> = [
   { id: "ask", label: "Ask", icon: <MessageSquare className="size-4" /> },
+  { id: "pilot", label: "Pilot", icon: <Bot className="size-4" /> },
   { id: "trace", label: "Trace", icon: <Route className="size-4" /> },
   { id: "automate", label: "Automate", icon: <Code2 className="size-4" /> },
 ];
 
 const SidebarContent: React.FC = () => {
   const { isDarkMode } = useDarkMode();
-  const [mode, setMode] = useState<SidebarMode>("ask");
+  const [mode, setMode] = useState<SidebarMode>("pilot");
 
   // Apply dark mode class to the document
   useEffect(() => {
@@ -53,6 +58,7 @@ const SidebarContent: React.FC = () => {
       </div>
       <div className="min-h-0 flex-1">
         {mode === "ask" && <Chat isDarkMode={isDarkMode} />}
+        {mode === "pilot" && <PilotPanel />}
         {mode === "trace" && <TracePanel />}
         {mode === "automate" && <AutomatePanel />}
       </div>
