@@ -14,6 +14,7 @@ export class EventManager {
       mainWindow,
       mainWindow.sidebar.view.webContents,
     );
+    this.mainWindow.sidebar.client.setPilot(this.pilot);
     this.setupEventHandlers();
   }
 

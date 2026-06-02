@@ -175,7 +175,7 @@ export class AutomationCompiler {
     <main>
       <header>
         <h1>${this.escapeHtml(title)}</h1>
-        <div class="source">Built from ${this.escapeHtml(dataset.label)} on ${this.escapeHtml(new URL(dataset.sourceUrl).hostname || dataset.sourceUrl)}</div>
+        <div class="source">Built from ${this.escapeHtml(dataset.label)} on ${this.escapeHtml(this.sourceLabel(dataset.sourceUrl))}</div>
       </header>
       <section class="grid">${cards}</section>
     </main>
@@ -266,5 +266,13 @@ export class AutomationCompiler {
 
   private escapeAttribute(value: string): string {
     return this.escapeHtml(value);
+  }
+
+  private sourceLabel(sourceUrl: string): string {
+    try {
+      return new URL(sourceUrl).hostname || sourceUrl;
+    } catch {
+      return sourceUrl || "current page";
+    }
   }
 }

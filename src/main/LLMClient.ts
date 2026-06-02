@@ -1,9 +1,16 @@
 import { WebContents } from "electron";
-import { streamText, type LanguageModel, type CoreMessage } from "ai";
+import {
+  generateText,
+  streamText,
+  type LanguageModel,
+  type CoreMessage,
+} from "ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
+import type { AgentOrchestrator } from "./agent/AgentOrchestrator";
+import type { ExtractedDataset, TraceRun } from "../shared/agent";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -16,6 +23,17 @@ interface ChatRequest {
 interface StreamChunk {
   content: string;
   isComplete: boolean;
+}
+
+interface AgentEvidenceRow {
+  title: string;
+  price?: string;
+  priceSource?: string;
+  priceSearchUrl?: string;
+  source?: string;
+  url?: string;
+  description?: string;
+  explored?: string;
 }
 
 type UserContentPart =
@@ -38,6 +56,7 @@ export class LLMClient {
   private readonly modelName: string;
   private readonly model: LanguageModel | null;
   private messages: CoreMessage[] = [];
+  private pilot: AgentOrchestrator | null = null;
 
   constructor(webContents: WebContents) {
     this.webContents = webContents;
@@ -50,6 +69,10 @@ export class LLMClient {
   // Set the window reference after construction to avoid circular dependencies
   setWindow(window: Window): void {
     this.window = window;
+  }
+
+  setPilot(pilot: AgentOrchestrator): void {
+    this.pilot = pilot;
   }
 
   private getModelName(): string {
@@ -123,6 +146,11 @@ export class LLMClient {
 
       // Send updated messages to renderer
       this.sendMessagesToRenderer();
+
+      if (this.shouldUseBrowserAgent(request.message)) {
+        await this.runBrowserAgentFromChat(request);
+        return;
+      }
 
       if (!this.model) {
         this.sendErrorMessage(
@@ -229,6 +257,294 @@ export class LLMClient {
     });
 
     await this.processStream(result.textStream, messageId);
+  }
+
+  private shouldUseBrowserAgent(message: string): boolean {
+    const normalized = message.toLowerCase();
+    return /\b(agent|browse|browser|search|find|look up|research|compare|shop|buy|cheap|price|prices|open|click|extract|scrape|visit|go to|navigate)\b/.test(
+      normalized,
+    );
+  }
+
+  private async runBrowserAgentFromChat(request: ChatRequest): Promise<void> {
+    if (!this.pilot) {
+      this.sendErrorMessage(
+        request.messageId,
+        "Browser agent is not available in this window.",
+      );
+      return;
+    }
+
+    const assistantIndex = this.messages.length;
+    this.messages.push({
+      role: "assistant",
+      content: this.agentProgressMessage("Starting browser agent", []),
+    });
+    this.sendMessagesToRenderer();
+    this.sendStreamChunk(request.messageId, {
+      content: "Starting browser agent",
+      isComplete: false,
+    });
+
+    try {
+      const goal = this.buildAgentGoal(request.message);
+      const run = await this.pilot.startRunAndWait(goal, (updatedRun) => {
+        this.updateAssistantMessage(
+          assistantIndex,
+          this.agentProgressMessage(
+            updatedRun.currentStatus,
+            this.recentRunProgress(updatedRun),
+          ),
+        );
+      });
+      this.updateAssistantMessage(
+        assistantIndex,
+        this.agentProgressMessage("Structuring the answer", [
+          "Browser run finished",
+          "Passing gathered evidence back to Ask",
+        ]),
+      );
+      const answer = await this.answerFromRun(run, request.message);
+
+      this.updateAssistantMessage(assistantIndex, answer);
+      this.sendStreamChunk(request.messageId, {
+        content: answer,
+        isComplete: true,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Browser agent failed while processing the request.";
+      this.updateAssistantMessage(assistantIndex, message);
+      this.sendStreamChunk(request.messageId, {
+        content: message,
+        isComplete: true,
+      });
+    }
+  }
+
+  private buildAgentGoal(message: string): string {
+    const recentConversation = this.messages
+      .slice(-8)
+      .map((item) => {
+        const role = item.role === "user" ? "User" : "Assistant";
+        return `${role}: ${this.messageText(item.content)}`;
+      })
+      .join("\n");
+
+    return [
+      message,
+      "",
+      "Use the current chat context when resolving follow-up references.",
+      "Do not rely on ready-made tables only. Open relevant pages in background tabs when useful, inspect them, and synthesize the result.",
+      "Return useful findings for the user, including source URLs when available.",
+      "",
+      "Recent chat context:",
+      recentConversation,
+    ].join("\n");
+  }
+
+  private async answerFromRun(
+    run: TraceRun | null,
+    originalMessage: string,
+  ): Promise<string> {
+    if (!run) {
+      return "I could not start a browser run for that request.";
+    }
+
+    if (run.error) {
+      return `I tried to use the browser, but the run failed: ${run.error}`;
+    }
+
+    if (!this.model) {
+      return this.fallbackAnswerFromRun(run, originalMessage);
+    }
+
+    const evidence = this.runEvidence(run);
+    const result = await generateText({
+      model: this.model,
+      messages: [
+        {
+          role: "system",
+          content: [
+            "You are Ask, a browser assistant. The browser-use agent already gathered evidence.",
+            "Use that evidence to answer the user's request clearly.",
+            "Do not paste raw page text. Do not invent prices, rankings, or details not present in evidence.",
+            "For shopping/product searches, return a short summary and a markdown table with product/result, price if known, source, and notes.",
+            "Use markdown links for sources when URLs are available.",
+            "If evidence is weak, say what was found and what is missing.",
+          ].join("\n"),
+        },
+        ...this.messages.slice(-8),
+        {
+          role: "user",
+          content: JSON.stringify({
+            originalRequest: originalMessage,
+            agentStatus: run.status,
+            runSummary: run.currentStatus,
+            evidence,
+          }),
+        },
+      ],
+      temperature: 0.2,
+      maxRetries: 1,
+    });
+
+    return (
+      result.text.trim() || this.fallbackAnswerFromRun(run, originalMessage)
+    );
+  }
+
+  private fallbackAnswerFromRun(
+    run: TraceRun,
+    originalMessage: string,
+  ): string {
+    const dataset = run.extractedData.at(-1);
+    if (!dataset) {
+      const latestResult = run.results.at(-1);
+      const latestMessage = latestResult?.message || run.currentStatus;
+      return [
+        "I used the browser but did not find extractable results yet.",
+        latestMessage ? `Latest status: ${latestMessage}` : "",
+        "You can keep asking in this chat and I’ll use the existing context.",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+
+    const rows = dataset.rows.slice(0, 8);
+    const lines = [
+      `I found ${dataset.rows.length} result${dataset.rows.length === 1 ? "" : "s"} for: ${originalMessage}`,
+      "",
+      ...rows.map((row, index) => {
+        const title =
+          row.title || row.name || row[dataset.columns[0]] || "Result";
+        const price = row.price || "Price not shown";
+        const source = row.url
+          ? `[${row.source || "source"}](${row.url})`
+          : row.source || "source unknown";
+        const description = row.description
+          ? this.truncateText(row.description, 160)
+          : "";
+        return `${index + 1}. **${title}** — ${price} — ${source}${description ? `\n   ${description}` : ""}`;
+      }),
+    ];
+
+    return lines.join("\n");
+  }
+
+  private runEvidence(run: TraceRun): {
+    status: TraceRun["status"];
+    currentStatus: string;
+    pagesVisited: Array<{ url: string; title: string }>;
+    extractedData: Array<{
+      label: string;
+      sourceUrl: string;
+      rows: AgentEvidenceRow[];
+    }>;
+    recentActions: Array<{
+      kind: string;
+      label: string;
+      result?: string;
+      ok?: boolean;
+    }>;
+  } {
+    return {
+      status: run.status,
+      currentStatus: run.currentStatus,
+      pagesVisited: run.pageStates.slice(-8).map((state) => ({
+        url: state.url,
+        title: state.title,
+      })),
+      extractedData: run.extractedData.slice(-3).map((dataset) => ({
+        label: dataset.label,
+        sourceUrl: dataset.sourceUrl,
+        rows: this.evidenceRows(dataset),
+      })),
+      recentActions: run.actions.slice(-8).map((action) => {
+        const result = run.results.find((item) => item.actionId === action.id);
+        return {
+          kind: action.kind,
+          label: action.label,
+          result: result?.message,
+          ok: result?.ok,
+        };
+      }),
+    };
+  }
+
+  private evidenceRows(dataset: ExtractedDataset): AgentEvidenceRow[] {
+    return dataset.rows.slice(0, 12).map((row) => ({
+      title: row.title || row.name || row[dataset.columns[0]] || "Untitled",
+      price: row.price || undefined,
+      priceSource: row.priceSource || undefined,
+      priceSearchUrl: row.priceSearchUrl || undefined,
+      source: row.source || undefined,
+      url: row.url || undefined,
+      description: row.description
+        ? this.truncateText(row.description, 450)
+        : undefined,
+      explored: row.explored || undefined,
+    }));
+  }
+
+  private recentRunProgress(run: TraceRun): string[] {
+    return run.events
+      .slice(-5)
+      .map((event) => {
+        if (event.type === "action-result") {
+          return event.actionResult?.message || event.title;
+        }
+        return event.title;
+      })
+      .filter(Boolean);
+  }
+
+  private agentProgressMessage(status: string, steps: string[]): string {
+    const uniqueSteps = Array.from(new Set(steps)).slice(-5);
+    return [
+      "### Browser agent is working",
+      "",
+      `**Now:** ${status}`,
+      "",
+      uniqueSteps.length > 0
+        ? uniqueSteps.map((step) => `- ${step}`).join("\n")
+        : "- Preparing the browser run",
+      "",
+      "I’ll use the gathered evidence to write the final answer here.",
+    ].join("\n");
+  }
+
+  private updateAssistantMessage(index: number, content: string): void {
+    this.messages[index] = {
+      role: "assistant",
+      content,
+    };
+    this.sendMessagesToRenderer();
+  }
+
+  private messageText(content: CoreMessage["content"]): string {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (
+          typeof part === "object" &&
+          part !== null &&
+          "type" in part &&
+          part.type === "text" &&
+          "text" in part &&
+          typeof part.text === "string"
+        ) {
+          return part.text;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
   }
 
   private async processStream(
