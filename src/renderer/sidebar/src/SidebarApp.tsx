@@ -1,32 +1,16 @@
-import React, { useEffect } from 'react'
+import React from 'react'
 import { ChatProvider } from './contexts/ChatContext'
-import { Chat } from './components/Chat'
-import { useDarkMode } from '@common/hooks/useDarkMode'
+import { CommandBar } from './components/CommandBar'
 
-const SidebarContent: React.FC = () => {
-    const { isDarkMode } = useDarkMode()
-
-    // Apply dark mode class to the document
-    useEffect(() => {
-        if (isDarkMode) {
-            document.documentElement.classList.add('dark')
-        } else {
-            document.documentElement.classList.remove('dark')
-        }
-    }, [isDarkMode])
-
-    return (
-        <div className="h-screen flex flex-col bg-background border-l border-border">
-            <Chat />
-        </div>
-    )
-}
-
+/**
+ * The sidebar renderer hosts the bottom Command Bar (the tab-view chat
+ * surface). It is always loaded with ?mode=commandbar by SideBar.ts; the older
+ * full-height Chat sidebar has been removed (Chat is the Command Bar).
+ */
 export const SidebarApp: React.FC = () => {
     return (
         <ChatProvider>
-            <SidebarContent />
+            <CommandBar />
         </ChatProvider>
     )
 }
-

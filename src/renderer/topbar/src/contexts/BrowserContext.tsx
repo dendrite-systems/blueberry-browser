@@ -11,15 +11,20 @@ interface BrowserContextType {
     tabs: TabInfo[]
     activeTab: TabInfo | null
     isLoading: boolean
+    /** True when the Garden canvas (not a live tab) occupies the content slot. */
+    isGardenActive: boolean
 
     // Tab management
     createTab: (url?: string) => Promise<void>
+    /** Open a blank tab with the centered new-tab search surface. */
+    newTab: () => Promise<void>
     closeTab: (tabId: string) => Promise<void>
     switchTab: (tabId: string) => Promise<void>
     refreshTabs: () => Promise<void>
 
     // Navigation
     navigateToUrl: (url: string) => Promise<void>
+    showGarden: () => Promise<void>
     goBack: () => Promise<void>
     goForward: () => Promise<void>
     reload: () => Promise<void>
@@ -42,6 +47,8 @@ export const useBrowser = () => {
 export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [tabs, setTabs] = useState<TabInfo[]>([])
     const [isLoading, setIsLoading] = useState(false)
+    // The Garden holds the slot at launch (Window starts on showGarden()).
+    const [isGardenActive, setIsGardenActive] = useState(true)
 
     const activeTab = tabs.find(tab => tab.isActive) || null
 
@@ -57,10 +64,31 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const createTab = useCallback(async (url?: string) => {
         setIsLoading(true)
         try {
-            await window.topBarAPI.createTab(url)
+            // Switch to the new tab so it takes the content slot — otherwise it
+            // opens hidden behind the Garden (the visibility gap).
+            const created = await window.topBarAPI.createTab(url)
+            if (created) {
+                await window.topBarAPI.switchTab(created.id)
+                setIsGardenActive(false)
+            }
             await refreshTabs()
         } catch (error) {
             console.error('Failed to create tab:', error)
+        } finally {
+            setIsLoading(false)
+        }
+    }, [refreshTabs])
+
+    const newTab = useCallback(async () => {
+        setIsLoading(true)
+        try {
+            // Main creates a blank tab and makes it active; the centered
+            // new-tab search derives from the reflected slot + tab list.
+            const created = await window.topBarAPI.newTab()
+            if (created) setIsGardenActive(false)
+            await refreshTabs()
+        } catch (error) {
+            console.error('Failed to open new tab:', error)
         } finally {
             setIsLoading(false)
         }
@@ -104,6 +132,16 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setIsLoading(false)
         }
     }, [activeTab, refreshTabs])
+
+    const showGarden = useCallback(async () => {
+        try {
+            await window.topBarAPI.showGarden()
+            setIsGardenActive(true)
+            await refreshTabs()
+        } catch (error) {
+            console.error('Failed to show garden:', error)
+        }
+    }, [refreshTabs])
 
     const goBack = useCallback(async () => {
         if (!activeTab) return
@@ -161,6 +199,15 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
         refreshTabs()
     }, [refreshTabs])
 
+    // Keep slot awareness in sync with the main process (garden <-> tab swaps
+    // can originate from the garden canvas, the tab rail, or tab close).
+    useEffect(() => {
+        return window.topBarAPI.onSlotChanged((slot) => {
+            setIsGardenActive(slot.kind === 'garden')
+            refreshTabs()
+        })
+    }, [refreshTabs])
+
     // Periodic refresh to keep tabs in sync
     useEffect(() => {
         const interval = setInterval(refreshTabs, 2000) // Refresh every 2 seconds
@@ -171,11 +218,14 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
         tabs,
         activeTab,
         isLoading,
+        isGardenActive,
         createTab,
+        newTab,
         closeTab,
         switchTab,
         refreshTabs,
         navigateToUrl,
+        showGarden,
         goBack,
         goForward,
         reload,
@@ -189,4 +239,3 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
         </BrowserContext.Provider>
     )
 }
-

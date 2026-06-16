@@ -1,5 +1,16 @@
-import { ipcMain, WebContents } from "electron";
+import { ipcMain, shell, WebContents } from "electron";
+import { readFile } from "fs/promises";
+import { homedir } from "os";
+import { join } from "path";
 import type { Window } from "./Window";
+import { hasLLMApiKey } from "./llmConfig";
+import type { GardenIntent } from "./garden/intents";
+import {
+  GARDEN_DISPATCH_CHANNEL,
+  GARDEN_GET_STATE_CHANNEL,
+  GARDEN_RESOLVE_APPROVAL_CHANNEL,
+  GARDEN_SUBMIT_TURN_CHANNEL,
+} from "./garden/channels";
 
 export class EventManager {
   private mainWindow: Window;
@@ -19,6 +30,12 @@ export class EventManager {
     // Page content events
     this.handlePageContentEvents();
 
+    // Agent events
+    this.handleAgentEvents();
+
+    // Garden events
+    this.handleGardenEvents();
+
     // Dark mode events
     this.handleDarkModeEvents();
 
@@ -33,6 +50,22 @@ export class EventManager {
       return { id: newTab.id, title: newTab.title, url: newTab.url };
     });
 
+    // Blank new tab that prompts a search/URL in the address bar (Arc-style).
+    ipcMain.handle("new-tab", () => {
+      const newTab = this.mainWindow.openNewTab();
+      return { id: newTab.id, title: newTab.title, url: newTab.url };
+    });
+
+    // Tab switcher — the focused overlay drives the live keys (Arc-style).
+    ipcMain.on("switcher-cycle", (_, direction: 1 | -1) =>
+      this.mainWindow.cycleTabSwitcher(direction),
+    );
+    ipcMain.on("switcher-commit", () => this.mainWindow.commitTabSwitcher());
+    ipcMain.on("switcher-cancel", () => this.mainWindow.cancelTabSwitcher());
+    ipcMain.on("switcher-pick", (_, tabId: string) =>
+      this.mainWindow.pickTabFromSwitcher(tabId),
+    );
+
     // Close tab
     ipcMain.handle("close-tab", (_, id: string) => {
       this.mainWindow.closeTab(id);
@@ -43,14 +76,15 @@ export class EventManager {
       this.mainWindow.switchActiveTab(id);
     });
 
-    // Get tabs
+    // Get tabs. isActive reflects the content-slot occupant: when the Garden
+    // is active, no tab is active (the rail's Garden entry highlights instead).
     ipcMain.handle("get-tabs", () => {
-      const activeTabId = this.mainWindow.activeTab?.id;
+      const currentView = this.mainWindow.currentView;
       return this.mainWindow.allTabs.map((tab) => ({
         id: tab.id,
         title: tab.title,
         url: tab.url,
-        isActive: activeTabId === tab.id,
+        isActive: currentView === tab.id,
       }));
     });
 
@@ -157,6 +191,11 @@ export class EventManager {
       return true;
     });
 
+    // Collapse / expand the left tab rail. Returns the new collapsed state.
+    ipcMain.handle("toggle-rail", () => {
+      return this.mainWindow.toggleRail();
+    });
+
     // Chat message
     ipcMain.handle("sidebar-chat-message", async (_, request) => {
       // The LLMClient now handles getting the screenshot and context directly
@@ -172,6 +211,12 @@ export class EventManager {
     // Get messages
     ipcMain.handle("sidebar-get-messages", () => {
       return this.mainWindow.sidebar.client.getMessages();
+    });
+
+    // Command bar height (expand / collapse from renderer)
+    ipcMain.handle("sidebar-set-height", (_, height: number) => {
+      this.mainWindow.updateCommandBarHeight(height);
+      return true;
     });
   }
 
@@ -211,6 +256,154 @@ export class EventManager {
     });
   }
 
+  private handleAgentEvents(): void {
+    // Check whether a real API key is configured
+    ipcMain.handle("garden-has-api-key", () => {
+      return hasLLMApiKey();
+    });
+
+    // ── Main-owned Garden state (ADR-0003) ─────────────────────────────────
+
+    // Seed: a renderer view requests the current snapshot on mount.
+    ipcMain.handle(GARDEN_GET_STATE_CHANNEL, () =>
+      this.mainWindow.gardenController.getSnapshot(),
+    );
+
+    // Intent: a view dispatches a domain mutation; main reduces + broadcasts.
+    // Returns only the selection feedback (full state arrives via broadcast).
+    ipcMain.handle(GARDEN_DISPATCH_CHANNEL, (_, intent: GardenIntent) => {
+      const result = this.mainWindow.gardenController.dispatch(intent);
+      return { selectMainAgentId: result.selectMainAgentId, hint: result.hint };
+    });
+
+    // Approval: resolve a blocking browser_action gate (Approve/Deny).
+    ipcMain.handle(
+      GARDEN_RESOLVE_APPROVAL_CHANNEL,
+      (_, approvalId: string, approved: boolean) => {
+        this.mainWindow.gardenController.resolveApproval(approvalId, approved);
+        return true;
+      },
+    );
+
+    // Follow-up turn: deliver a steer/continuation to a Main Agent session.
+    ipcMain.handle(
+      GARDEN_SUBMIT_TURN_CHANNEL,
+      (_, agentId: string, text: string) => {
+        this.mainWindow.gardenController.submitTurn(agentId, text);
+        return true;
+      },
+    );
+  }
+
+  private handleGardenEvents(): void {
+    ipcMain.handle("garden-open-url", (_, url: string) => {
+      const tab = this.mainWindow.openTabFromGarden(url);
+      return { id: tab.id, title: tab.title, url: tab.url };
+    });
+
+    ipcMain.handle("garden-focus-tab", (_, tabId: string) => {
+      // switchActiveTab puts the tab in the content slot (Garden leaves it);
+      // chrome stays visible, so no separate hideGarden step is needed.
+      return this.mainWindow.switchActiveTab(tabId);
+    });
+
+    ipcMain.handle("garden-get-tab-berries", () => {
+      // Serve the cached thumbnail captured while the tab was last visible —
+      // tabs are hidden when the Garden is showing, so a live capturePage()
+      // here would return an empty image (the broken-thumbnail bug).
+      const currentView = this.mainWindow.currentView;
+      return this.mainWindow.allTabs.map((tab) => ({
+        browserTabId: tab.id,
+        title: tab.title,
+        url: tab.url,
+        screenshotDataUrl: tab.cachedScreenshot ?? undefined,
+        isActive: currentView === tab.id,
+      }));
+    });
+
+    ipcMain.handle("garden-show", () => {
+      this.mainWindow.showGarden();
+      return true;
+    });
+
+    ipcMain.handle("garden-read-artifact", async (_, filePath: string) => {
+      try {
+        const resolvedPath = this.resolveArtifactPath(filePath);
+        const content = await readFile(resolvedPath, "utf-8");
+        return { ok: true, content };
+      } catch (error) {
+        return {
+          ok: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Unable to read artifact file.",
+        };
+      }
+    });
+
+    ipcMain.handle("garden-open-artifact", async (_, filePath: string) => {
+      try {
+        const resolvedPath = this.resolveArtifactPath(filePath);
+        const error = await shell.openPath(resolvedPath);
+        return error
+          ? { ok: false, error }
+          : { ok: true, error: undefined };
+      } catch (error) {
+        return {
+          ok: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Unable to open artifact file.",
+        };
+      }
+    });
+
+    // ── Garden directory (multi-garden + Scratch, PRD 18-22) ───────────────
+    ipcMain.handle("garden-list", () =>
+      this.mainWindow.gardenController.listGardens(),
+    );
+
+    ipcMain.handle("garden-switch", (_, name: string) => {
+      this.mainWindow.gardenController.switchGarden(name);
+      return this.mainWindow.gardenController.listGardens();
+    });
+
+    // Garden CRUD (multi-garden directory). Each returns the fresh directory.
+    ipcMain.handle("garden-create", (_, name: string) =>
+      this.mainWindow.gardenController.createGarden(name),
+    );
+
+    ipcMain.handle("garden-rename", (_, from: string, to: string) =>
+      this.mainWindow.gardenController.renameGarden(from, to),
+    );
+
+    ipcMain.handle("garden-delete", (_, name: string) =>
+      this.mainWindow.gardenController.deleteGarden(name),
+    );
+
+    ipcMain.handle(
+      "garden-promote-berry",
+      (_, berryId: string, toGarden: string) => {
+        this.mainWindow.gardenController.promoteBerry(berryId, toGarden);
+        return true;
+      },
+    );
+
+    // Grow/shrink the top bar to host the omnibox suggestion panel.
+    ipcMain.handle("set-address-expanded", (_, height: number) => {
+      this.mainWindow.topBar.setOverlayHeight(height);
+    });
+  }
+
+  private resolveArtifactPath(filePath: string): string {
+    if (filePath.startsWith("~/")) {
+      return join(homedir(), filePath.slice(2));
+    }
+    return filePath;
+  }
+
   private handleDarkModeEvents(): void {
     // Dark mode broadcasting
     ipcMain.on("dark-mode-changed", (event, isDarkMode) => {
@@ -228,7 +421,7 @@ export class EventManager {
     if (this.mainWindow.topBar.view.webContents !== sender) {
       this.mainWindow.topBar.view.webContents.send(
         "dark-mode-updated",
-        isDarkMode
+        isDarkMode,
       );
     }
 
@@ -236,7 +429,7 @@ export class EventManager {
     if (this.mainWindow.sidebar.view.webContents !== sender) {
       this.mainWindow.sidebar.view.webContents.send(
         "dark-mode-updated",
-        isDarkMode
+        isDarkMode,
       );
     }
 
@@ -250,6 +443,7 @@ export class EventManager {
 
   // Clean up event listeners
   public cleanup(): void {
+    this.mainWindow.gardenController.cleanup();
     ipcMain.removeAllListeners();
   }
 }

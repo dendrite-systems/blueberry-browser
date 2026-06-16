@@ -1,0 +1,393 @@
+@import "./styles/tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* System font stack — "usual browser fonts", no bundled typefaces. */
+:root {
+  --font-system:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-system);
+  color: rgb(var(--ink));
+  background: rgb(var(--garden-base));
+  -webkit-font-smoothing: antialiased;
+}
+
+/**
+ * The garden field. Flat blue backdrop behind Berries and the companion —
+ * no gradient.
+ */
+.garden-field {
+  background: rgb(var(--garden-mid));
+}
+
+/* ── HUD motion language ─────────────────────────────────────────────────
+ * One curve for all chrome: panels rise from their anchor edge, soft and
+ * decelerating. Never mount a HUD slab without one of these. */
+:root {
+  --hud-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes hud-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes hud-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes hud-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-rise {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hud-rise {
+  animation: hud-rise 0.32s var(--hud-ease) both;
+}
+
+.hud-drop {
+  animation: hud-drop 0.32s var(--hud-ease) both;
+}
+
+.hud-fade {
+  animation: hud-fade 0.25s ease-out both;
+}
+
+.sheet-rise {
+  animation: sheet-rise 0.38s var(--hud-ease) both;
+}
+
+/* Smooth size/spacing changes on chrome that grows in place. */
+.hud-smooth {
+  transition:
+    width 0.3s var(--hud-ease),
+    max-width 0.3s var(--hud-ease),
+    height 0.3s var(--hud-ease),
+    padding 0.3s var(--hud-ease),
+    opacity 0.25s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-rise,
+  .hud-drop,
+  .hud-fade,
+  .sheet-rise {
+    animation: none;
+  }
+  .hud-smooth {
+    transition: none;
+  }
+}
+
+/* Telemetry: source -> destination data-flow along an SVG path. */
+@keyframes data-flow {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.data-flow {
+  stroke-dasharray: 10 14;
+  stroke-dashoffset: 240;
+  animation: data-flow 3.2s linear infinite;
+}
+
+/* Telemetry: status / target ring breathing on a Berry. */
+@keyframes pulse-ring {
+  0% {
+    opacity: 0.5;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+.pulse-ring::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  border-radius: inherit;
+  border: 1.5px solid rgb(var(--accent) / 0.6);
+  animation: pulse-ring 2s ease-out infinite;
+}
+
+/* Telemetry: blocker warning ring breathing on a blocked Berry. */
+@keyframes blocker-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgb(var(--tm-blocker) / 0.9);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgb(var(--tm-blocker) / 0.45);
+  }
+}
+
+.blocker-ring {
+  animation: blocker-ring 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blocker-ring {
+    animation: none;
+  }
+}
+
+/* Telemetry: observation shimmer sweeping across a scanned Berry. */
+@keyframes ring-scan {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(110%);
+  }
+}
+
+.ring-scan {
+  animation: ring-scan 1.8s ease-in-out infinite;
+}
+
+/* Companion: gentle idle bob for the placeholder (real clips animate themselves). */
+@keyframes companion-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.companion-bob {
+  animation: companion-bob 3s ease-in-out infinite;
+}
+
+/* Placeholder companion: per-telemetry-state poses & motion. The companion
+   visibly animates through every telemetry option (walking / looking / typing /
+   thinking / cheer) even before video clips are bundled. fill-box keeps each
+   element's transform-origin local so rotations/scales stay put. */
+.cmp * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Walking — a gentle waddle with alternating legs. */
+@keyframes cmp-waddle {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+.cmp-walking .cmp-torso {
+  transform-origin: 50% 90%;
+  animation: cmp-waddle 0.6s ease-in-out infinite;
+}
+@keyframes cmp-leg-a {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+@keyframes cmp-leg-b {
+  0%,
+  100% {
+    transform: translateY(-5px);
+  }
+  50% {
+    transform: translateY(0);
+  }
+}
+.cmp-walking .cmp-leg-l {
+  animation: cmp-leg-a 0.6s ease-in-out infinite;
+}
+.cmp-walking .cmp-leg-r {
+  animation: cmp-leg-b 0.6s ease-in-out infinite;
+}
+
+/* Typing — hands tapping out of phase. */
+@keyframes cmp-tap {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(3px);
+  }
+}
+.cmp-typing .cmp-hand-l {
+  animation: cmp-tap 0.28s ease-in-out infinite;
+}
+.cmp-typing .cmp-hand-r {
+  animation: cmp-tap 0.28s ease-in-out infinite 0.14s;
+}
+
+/* Looking — magnifier sweeping across the field. */
+@keyframes cmp-scan-sweep {
+  0%,
+  100% {
+    transform: translate(-6px, 2px);
+  }
+  50% {
+    transform: translate(5px, -2px);
+  }
+}
+.cmp-looking .cmp-scan {
+  animation: cmp-scan-sweep 1.4s ease-in-out infinite;
+}
+
+/* Thinking — thought dots pulsing in sequence. */
+@keyframes cmp-dot-pulse {
+  0%,
+  60%,
+  100% {
+    opacity: 0.2;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+.cmp-thinking .cmp-dot-1 {
+  animation: cmp-dot-pulse 1.4s ease-in-out infinite;
+}
+.cmp-thinking .cmp-dot-2 {
+  animation: cmp-dot-pulse 1.4s ease-in-out infinite 0.2s;
+}
+.cmp-thinking .cmp-dot-3 {
+  animation: cmp-dot-pulse 1.4s ease-in-out infinite 0.4s;
+}
+
+/* Cheer — a happy bounce with twinkling sparkles. */
+@keyframes cmp-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+.cmp-cheer .cmp-torso {
+  animation: cmp-bounce 0.5s ease-in-out infinite;
+}
+@keyframes cmp-twinkle {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+.cmp-cheer .cmp-spark {
+  animation: cmp-twinkle 0.7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmp-walking .cmp-torso,
+  .cmp-walking .cmp-leg-l,
+  .cmp-walking .cmp-leg-r,
+  .cmp-typing .cmp-hand-l,
+  .cmp-typing .cmp-hand-r,
+  .cmp-looking .cmp-scan,
+  .cmp-thinking .cmp-dot-1,
+  .cmp-thinking .cmp-dot-2,
+  .cmp-thinking .cmp-dot-3,
+  .cmp-cheer .cmp-torso,
+  .cmp-cheer .cmp-spark {
+    animation: none;
+  }
+}
+
+/* Blocked agent: restrained shake (no glow). */
+@keyframes blocker-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-1.5px);
+  }
+  75% {
+    transform: translateX(1.5px);
+  }
+}
+
+.blocker-shake {
+  animation: blocker-shake 0.5s ease-in-out infinite;
+}
+
+@layer utilities {
+  .app-region-drag {
+    -webkit-app-region: drag;
+  }
+
+  .app-region-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  .font-display {
+    font-family: var(--font-system);
+    letter-spacing: -0.01em;
+  }
+
+  .font-mono-tm {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+      monospace;
+  }
+}
