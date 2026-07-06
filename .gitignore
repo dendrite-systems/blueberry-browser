@@ -134,3 +134,14 @@ logs/
 *.pem
 *.key
 *.cert
+
+# Rust / Cargo
+target/
+/src/code/target/
+**/target/
+
+# Promptware runtime logs and memories
+**/promptwares/*/memory/*.md
+!**/promptwares/*/memory/.gitkeep
+**/promptwares/*/logs/*.md
+**/promptwares/*/logs/job_*.md

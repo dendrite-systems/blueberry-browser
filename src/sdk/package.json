@@ -1,0 +1,15 @@
+{
+  "name": "blueberry-sdk",
+  "version": "1.0.0",
+  "description": "TypeScript SDK for Blueberry Playwright E2E browser automation",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "5.9.3"
+  }
+}
