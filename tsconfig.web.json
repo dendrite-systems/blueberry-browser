@@ -1,15 +1,15 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
   "include": [
-    "src/renderer/src/env.d.ts",
-    "src/renderer/src/**/*",
-    "src/renderer/src/**/*.tsx",
     "src/renderer/common/**/*",
     "src/renderer/common/**/*.tsx",
     "src/renderer/sidebar/**/*",
     "src/renderer/sidebar/**/*.tsx",
     "src/renderer/topbar/**/*",
     "src/renderer/topbar/**/*.tsx",
+    "src/renderer/ritual/**/*",
+    "src/renderer/ritual/**/*.tsx",
+    "src/shared/**/*",
     "src/preload/*.d.ts"
   ],
   "compilerOptions": {
@@ -17,8 +17,8 @@
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
-      "@renderer/*": ["src/renderer/src/*"],
-      "@common/*": ["src/renderer/common/*"]
+      "@common/*": ["src/renderer/common/*"],
+      "@shared/*": ["src/shared/*"]
     }
   }
 }

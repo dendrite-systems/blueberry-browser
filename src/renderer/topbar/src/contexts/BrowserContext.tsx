@@ -1,30 +1,21 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
-
-interface TabInfo {
-    id: string
-    title: string
-    url: string
-    isActive: boolean
-}
+import type { TabInfo } from '@shared/types'
 
 interface BrowserContextType {
     tabs: TabInfo[]
     activeTab: TabInfo | null
     isLoading: boolean
 
-    // Tab management
     createTab: (url?: string) => Promise<void>
     closeTab: (tabId: string) => Promise<void>
     switchTab: (tabId: string) => Promise<void>
     refreshTabs: () => Promise<void>
 
-    // Navigation
     navigateToUrl: (url: string) => Promise<void>
     goBack: () => Promise<void>
     goForward: () => Promise<void>
     reload: () => Promise<void>
 
-    // Tab actions
     takeScreenshot: (tabId: string) => Promise<string | null>
     runJavaScript: (tabId: string, code: string) => Promise<any>
 }
@@ -58,85 +49,78 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setIsLoading(true)
         try {
             await window.topBarAPI.createTab(url)
-            await refreshTabs()
         } catch (error) {
             console.error('Failed to create tab:', error)
         } finally {
             setIsLoading(false)
         }
-    }, [refreshTabs])
+    }, [])
 
     const closeTab = useCallback(async (tabId: string) => {
         setIsLoading(true)
         try {
             await window.topBarAPI.closeTab(tabId)
-            await refreshTabs()
         } catch (error) {
             console.error('Failed to close tab:', error)
         } finally {
             setIsLoading(false)
         }
-    }, [refreshTabs])
+    }, [])
 
     const switchTab = useCallback(async (tabId: string) => {
         setIsLoading(true)
         try {
             await window.topBarAPI.switchTab(tabId)
-            await refreshTabs()
         } catch (error) {
             console.error('Failed to switch tab:', error)
         } finally {
             setIsLoading(false)
         }
-    }, [refreshTabs])
+    }, [])
 
     const navigateToUrl = useCallback(async (url: string) => {
         if (!activeTab) return
-
         setIsLoading(true)
         try {
             await window.topBarAPI.navigateTab(activeTab.id, url)
-            // Wait a bit for navigation to start, then refresh tabs to get updated URL
-            setTimeout(() => refreshTabs(), 500)
         } catch (error) {
             console.error('Failed to navigate:', error)
         } finally {
             setIsLoading(false)
+            await refreshTabs()
         }
     }, [activeTab, refreshTabs])
 
     const goBack = useCallback(async () => {
         if (!activeTab) return
-
         try {
             await window.topBarAPI.goBack(activeTab.id)
-            setTimeout(() => refreshTabs(), 500)
         } catch (error) {
             console.error('Failed to go back:', error)
+        } finally {
+            await refreshTabs()
         }
     }, [activeTab, refreshTabs])
 
     const goForward = useCallback(async () => {
         if (!activeTab) return
-
         try {
             await window.topBarAPI.goForward(activeTab.id)
-            setTimeout(() => refreshTabs(), 500)
         } catch (error) {
             console.error('Failed to go forward:', error)
+        } finally {
+            await refreshTabs()
         }
     }, [activeTab, refreshTabs])
 
     const reload = useCallback(async () => {
         if (!activeTab) return
-
         try {
             await window.topBarAPI.reload(activeTab.id)
-            setTimeout(() => refreshTabs(), 500)
         } catch (error) {
             console.error('Failed to reload:', error)
         }
-    }, [activeTab, refreshTabs])
+    }, [activeTab])
 
     const takeScreenshot = useCallback(async (tabId: string) => {
         try {
@@ -156,16 +140,20 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
     }, [])
 
-    // Initialize tabs on mount
+    // Fetch tabs once on mount
     useEffect(() => {
         refreshTabs()
     }, [refreshTabs])
 
-    // Periodic refresh to keep tabs in sync
+    // Listen for tab state changes pushed from the main process
     useEffect(() => {
-        const interval = setInterval(refreshTabs, 2000) // Refresh every 2 seconds
-        return () => clearInterval(interval)
-    }, [refreshTabs])
+        window.topBarAPI.onTabsUpdated((updatedTabs) => {
+            setTabs(updatedTabs)
+        })
+        return () => {
+            window.topBarAPI.removeTabsUpdatedListener()
+        }
+    }, [])
 
     const value: BrowserContextType = {
         tabs,
@@ -189,4 +177,3 @@ export const BrowserProvider: React.FC<{ children: React.ReactNode }> = ({ child
         </BrowserContext.Provider>
     )
 }
-

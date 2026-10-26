@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { ArrowLeft, ArrowRight, RefreshCw, Loader2, PanelLeftClose, PanelLeft } from 'lucide-react'
+import { ArrowLeft, ArrowRight, RefreshCw, Loader2, PanelLeftClose, PanelLeft, Sparkles } from 'lucide-react'
 import { useBrowser } from '../contexts/BrowserContext'
 import { ToolBarButton } from '../components/ToolBarButton'
 import { Favicon } from '../components/Favicon'
@@ -12,6 +12,7 @@ export const AddressBar: React.FC = () => {
     const [isEditing, setIsEditing] = useState(false)
     const [isFocused, setIsFocused] = useState(false)
     const [isSidebarOpen, setIsSidebarOpen] = useState(false)
+    const [isRitualPanelOpen, setIsRitualPanelOpen] = useState(false)
 
     // Update URL when active tab changes
     useEffect(() => {
@@ -19,6 +20,13 @@ export const AddressBar: React.FC = () => {
             setUrl(activeTab.url || '')
         }
     }, [activeTab, isEditing])
+
+    // Source of truth for the toolbar icon: the ritual renderer's real state
+    useEffect(() => {
+        if (!window.topBarAPI) return
+        window.topBarAPI.onRitualPanelState((open) => setIsRitualPanelOpen(open))
+        return () => window.topBarAPI.removeRitualPanelStateListener()
+    }, [])
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
@@ -68,8 +76,8 @@ export const AddressBar: React.FC = () => {
         }
     }
 
-    const canGoBack = activeTab !== null
-    const canGoForward = activeTab !== null
+    const canNavigateBack = Boolean(activeTab?.canGoBack)
+    const canNavigateForward = Boolean(activeTab?.canGoForward)
 
     // Extract domain and title for display
     const getDomain = () => {
@@ -104,9 +112,14 @@ export const AddressBar: React.FC = () => {
 
     const toggleSidebar = () => {
         setIsSidebarOpen(!isSidebarOpen)
-        // Send IPC event to toggle sidebar
         if (window.topBarAPI) {
             window.topBarAPI.toggleSidebar()
+        }
+    }
+
+    const toggleRitualPanel = () => {
+        if (window.topBarAPI) {
+            window.topBarAPI.toggleRitualPanel()
         }
     }
 
@@ -117,12 +130,12 @@ export const AddressBar: React.FC = () => {
                 <ToolBarButton
                     Icon={ArrowLeft}
                     onClick={goBack}
-                    active={canGoBack && !isLoading}
+                    active={canNavigateBack}
                 />
                 <ToolBarButton
                     Icon={ArrowRight}
                     onClick={goForward}
-                    active={canGoForward && !isLoading}
+                    active={canNavigateForward}
                 />
                 <ToolBarButton
                     onClick={reload}
@@ -197,6 +210,12 @@ export const AddressBar: React.FC = () => {
             {/* Actions Menu */}
             <div className="flex items-center gap-1 app-region-no-drag">
                 <DarkModeToggle />
+                <ToolBarButton
+                    Icon={Sparkles}
+                    onClick={toggleRitualPanel}
+                    toggled={isRitualPanelOpen}
+                    active
+                />
                 <ToolBarButton
                     Icon={isSidebarOpen ? PanelLeftClose : PanelLeft}
                     onClick={toggleSidebar}

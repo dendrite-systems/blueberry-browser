@@ -29,10 +29,13 @@
     "ai": "^5.0.44",
     "class-variance-authority": "^0.7.1",
     "dotenv": "^17.2.2",
+    "idb": "^8.0.3",
     "lucide-react": "^0.544.0",
+    "nanoid": "^5.1.11",
     "react-markdown": "^10.1.0",
     "remark-breaks": "^4.0.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "zustand": "^5.0.13"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.0",
